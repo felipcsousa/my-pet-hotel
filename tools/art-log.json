@@ -1,0 +1,530 @@
+{
+  "updatedAt": "2026-09-04T21:36:26.841Z",
+  "modelCallsThisSession": 10,
+  "summary": {
+    "total": 62,
+    "ok": 59,
+    "fallback": 0,
+    "failed": 3
+  },
+  "entries": [
+    {
+      "at": "2026-09-04T21:29:53.263Z",
+      "category": "cats",
+      "asset": "strip:brown-tabby/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:31:00.828Z",
+      "category": "cats",
+      "asset": "strip:brown-tabby/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:29:00.345Z",
+      "category": "rooms",
+      "asset": "wall",
+      "status": "ok",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/rooms/wall.png"
+    },
+    {
+      "at": "2026-09-04T21:30:32.666Z",
+      "category": "rooms",
+      "asset": "floor",
+      "status": "ok",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/rooms/floor.png"
+    },
+    {
+      "at": "2026-09-04T21:32:05.634Z",
+      "category": "rooms",
+      "asset": "window",
+      "status": "ok",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/rooms/window.png"
+    },
+    {
+      "at": "2026-09-04T21:33:07.014Z",
+      "category": "rooms",
+      "asset": "door",
+      "status": "ok",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/rooms/door.png"
+    },
+    {
+      "at": "2026-09-04T21:34:14.575Z",
+      "category": "rooms",
+      "asset": "room-frame",
+      "status": "ok",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/rooms/room-frame.png"
+    },
+    {
+      "at": "2026-09-04T20:57:18.827Z",
+      "category": "cats",
+      "asset": "cat-master",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-master.png"
+    },
+    {
+      "at": "2026-09-04T20:58:03.184Z",
+      "category": "cats",
+      "asset": "variant:gray",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-gray.png"
+    },
+    {
+      "at": "2026-09-04T20:58:12.167Z",
+      "category": "cats",
+      "asset": "variant:black",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-black.png"
+    },
+    {
+      "at": "2026-09-04T20:58:22.092Z",
+      "category": "cats",
+      "asset": "variant:white",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-white.png"
+    },
+    {
+      "at": "2026-09-04T20:58:33.128Z",
+      "category": "cats",
+      "asset": "variant:cream",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-cream.png"
+    },
+    {
+      "at": "2026-09-04T20:58:42.246Z",
+      "category": "cats",
+      "asset": "variant:tuxedo",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-tuxedo.png"
+    },
+    {
+      "at": "2026-09-04T20:58:53.554Z",
+      "category": "cats",
+      "asset": "variant:calico",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-calico.png"
+    },
+    {
+      "at": "2026-09-04T20:59:03.619Z",
+      "category": "cats",
+      "asset": "variant:brown-tabby",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-brown-tabby.png"
+    },
+    {
+      "at": "2026-09-04T21:00:02.068Z",
+      "category": "cats",
+      "asset": "variant:gray",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-gray.png"
+    },
+    {
+      "at": "2026-09-04T21:00:12.438Z",
+      "category": "cats",
+      "asset": "variant:black",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-black.png"
+    },
+    {
+      "at": "2026-09-04T21:00:21.616Z",
+      "category": "cats",
+      "asset": "variant:white",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-white.png"
+    },
+    {
+      "at": "2026-09-04T21:00:30.556Z",
+      "category": "cats",
+      "asset": "variant:cream",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-cream.png"
+    },
+    {
+      "at": "2026-09-04T21:01:29.574Z",
+      "category": "cats",
+      "asset": "variant:tuxedo",
+      "status": "failed",
+      "attempts": 2,
+      "error": "HTTP 503 {\"error\":{\"message\":\"[antigravity/gemini-3.1-flash-image] [429]: {\\n  \\\"error\\\": {\\n    \\\"code\\\": 429,\\n    \\\"message\\\": \\\"You have exhausted your capacity on this model. Your quota will reset after 4",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-tuxedo.png"
+    },
+    {
+      "at": "2026-09-04T21:01:39.706Z",
+      "category": "cats",
+      "asset": "variant:calico",
+      "status": "failed",
+      "attempts": 2,
+      "error": "HTTP 503 {\"error\":{\"message\":\"[antigravity/gemini-3.1-flash-image] Unavailable (reset after 14m 50s)\"}}",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-calico.png"
+    },
+    {
+      "at": "2026-09-04T21:01:49.844Z",
+      "category": "cats",
+      "asset": "variant:brown-tabby",
+      "status": "failed",
+      "attempts": 2,
+      "error": "HTTP 503 {\"error\":{\"message\":\"[antigravity/gemini-3.1-flash-image] Unavailable (reset after 14m 40s)\"}}",
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-brown-tabby.png"
+    },
+    {
+      "at": "2026-09-04T21:04:21.931Z",
+      "category": "cats",
+      "asset": "cat-master",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-master.png"
+    },
+    {
+      "at": "2026-09-04T21:05:11.465Z",
+      "category": "cats",
+      "asset": "variant:gray",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-gray.png"
+    },
+    {
+      "at": "2026-09-04T21:05:37.203Z",
+      "category": "cats",
+      "asset": "variant:black",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-black.png"
+    },
+    {
+      "at": "2026-09-04T21:06:00.371Z",
+      "category": "cats",
+      "asset": "variant:white",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-white.png"
+    },
+    {
+      "at": "2026-09-04T21:06:31.960Z",
+      "category": "cats",
+      "asset": "variant:cream",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-cream.png"
+    },
+    {
+      "at": "2026-09-04T21:06:58.967Z",
+      "category": "cats",
+      "asset": "variant:tuxedo",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-tuxedo.png"
+    },
+    {
+      "at": "2026-09-04T21:07:23.340Z",
+      "category": "cats",
+      "asset": "variant:calico",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-calico.png"
+    },
+    {
+      "at": "2026-09-04T21:07:49.868Z",
+      "category": "cats",
+      "asset": "variant:brown-tabby",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/_masters/cat-brown-tabby.png"
+    },
+    {
+      "at": "2026-09-04T21:08:45.751Z",
+      "category": "cats",
+      "asset": "strip:orange-tabby/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:09:55.677Z",
+      "category": "cats",
+      "asset": "strip:orange-tabby/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:10:24.085Z",
+      "category": "cats",
+      "asset": "strip:orange-tabby/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:10:50.879Z",
+      "category": "cats",
+      "asset": "strip:orange-tabby/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:11:14.092Z",
+      "category": "cats",
+      "asset": "strip:gray/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:11:39.507Z",
+      "category": "cats",
+      "asset": "strip:gray/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:12:07.920Z",
+      "category": "cats",
+      "asset": "strip:gray/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:12:59.946Z",
+      "category": "cats",
+      "asset": "strip:gray/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:14:08.310Z",
+      "category": "cats",
+      "asset": "strip:black/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:14:56.011Z",
+      "category": "cats",
+      "asset": "strip:black/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:15:44.838Z",
+      "category": "cats",
+      "asset": "strip:black/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:16:36.046Z",
+      "category": "cats",
+      "asset": "strip:black/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:17:25.955Z",
+      "category": "cats",
+      "asset": "strip:white/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:18:13.043Z",
+      "category": "cats",
+      "asset": "strip:white/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:19:01.185Z",
+      "category": "cats",
+      "asset": "strip:white/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:19:57.048Z",
+      "category": "cats",
+      "asset": "strip:white/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:20:48.036Z",
+      "category": "cats",
+      "asset": "strip:cream/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:21:36.144Z",
+      "category": "cats",
+      "asset": "strip:cream/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:22:24.409Z",
+      "category": "cats",
+      "asset": "strip:cream/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:23:17.416Z",
+      "category": "cats",
+      "asset": "strip:cream/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:24:12.161Z",
+      "category": "cats",
+      "asset": "strip:tuxedo/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:25:04.848Z",
+      "category": "cats",
+      "asset": "strip:tuxedo/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:25:30.779Z",
+      "category": "cats",
+      "asset": "strip:tuxedo/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:25:57.372Z",
+      "category": "cats",
+      "asset": "strip:tuxedo/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:26:25.591Z",
+      "category": "cats",
+      "asset": "strip:calico/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:26:51.453Z",
+      "category": "cats",
+      "asset": "strip:calico/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:27:18.693Z",
+      "category": "cats",
+      "asset": "strip:calico/sleep",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:27:49.430Z",
+      "category": "cats",
+      "asset": "strip:calico/interact",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:28:17.679Z",
+      "category": "cats",
+      "asset": "strip:brown-tabby/idle",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:28:43.545Z",
+      "category": "cats",
+      "asset": "strip:brown-tabby/walk",
+      "status": "ok",
+      "attempts": 1
+    },
+    {
+      "at": "2026-09-04T21:30:16.588Z",
+      "category": "ui",
+      "asset": "icon-food",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/icon-food.png"
+    },
+    {
+      "at": "2026-09-04T21:32:28.364Z",
+      "category": "ui",
+      "asset": "icon-energy",
+      "status": "ok",
+      "attempts": 2,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/icon-energy.png"
+    },
+    {
+      "at": "2026-09-04T21:33:48.606Z",
+      "category": "ui",
+      "asset": "icon-fun",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/icon-fun.png"
+    },
+    {
+      "at": "2026-09-04T21:34:37.950Z",
+      "category": "ui",
+      "asset": "icon-stress",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/icon-stress.png"
+    },
+    {
+      "at": "2026-09-04T21:34:58.499Z",
+      "category": "ui",
+      "asset": "particle-heart",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/particle-heart.png"
+    },
+    {
+      "at": "2026-09-04T21:35:18.288Z",
+      "category": "ui",
+      "asset": "particle-star",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/particle-star.png"
+    },
+    {
+      "at": "2026-09-04T21:35:40.495Z",
+      "category": "ui",
+      "asset": "particle-dust",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/particle-dust.png"
+    },
+    {
+      "at": "2026-09-04T21:36:00.914Z",
+      "category": "ui",
+      "asset": "particle-zzz",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/particle-zzz.png"
+    },
+    {
+      "at": "2026-09-04T21:36:26.840Z",
+      "category": "ui",
+      "asset": "particle-crumbs",
+      "status": "ok",
+      "attempts": 1,
+      "output": "/Users/felipesousa/Projetos/my-pet-hotel/public/assets/ui/particle-crumbs.png"
+    }
+  ]
+}

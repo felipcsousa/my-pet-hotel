@@ -1,0 +1,133 @@
+/* base.css — tokens de design + shell da UI DOM (GRD §98, ART §39-44).
+   Direção: cozy storybook com acabamento "papel & madeira" (referência:
+   Kamaeru) — cartões de papel creme com borda marrom visível, tipografia
+   display arredondada, fundo verde-sálvia suave, alto contraste, botões
+   grandes (≥44px), nada de cara de dashboard/SaaS. */
+
+/* --- paleta / base ----------------------------------------------------------- */
+
+:root {
+  --bg: #e9e9cd;              /* verde-sálvia claro (jardim em volta do hotel) */
+  --paper: #fdf6e7;           /* papel creme dos cartões */
+  --paper-warm: #f8eed8;
+  --panel: rgba(253, 246, 231, 0.94);
+  --panel-border: rgba(112, 78, 48, 0.32); /* borda marrom visível (Kamaeru) */
+  --frame: #6f5638;           /* moldura escura da "tela" */
+  --ink: #4a3728;             /* marrom escuro (texto) */
+  --ink-soft: #7a6350;
+  --accent: #d9865f;          /* terracota */
+  --accent-deep: #c06b45;
+  --accent-soft: #f3ddcd;
+  --green: #7fa66a;           /* verde suave (sucesso) */
+  --green-soft: rgba(127, 166, 106, 0.16);
+  --red: #c25e4c;             /* erro quente */
+  --gold: #d9a441;            /* estrelas/moedas */
+  --gold-soft: rgba(217, 164, 65, 0.18);
+  --shadow: 0 6px 18px rgba(74, 55, 40, 0.18);
+  --shadow-soft: 0 2px 8px rgba(74, 55, 40, 0.14);
+  --radius: 18px;
+  --radius-small: 12px;
+  --speed: 180ms;
+  --font-display: "Baloo 2", "SF Pro Rounded", ui-rounded, "Comfortaa", sans-serif;
+  --font-body: "Nunito", "SF Pro Rounded", ui-rounded, "Quicksand", "Varela Round",
+    "Trebuchet MS", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* O atributo hidden sempre vence: overlays fixos (ex.: end-screen) não podem
+   continuar interceptando cliques depois de fechados. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  /* verde-sálvia com manchas suaves quentes — a " página do livro" em volta */
+  background:
+    radial-gradient(1100px 460px at 18% -8%, rgba(217, 164, 65, 0.12), transparent 62%),
+    radial-gradient(900px 520px at 96% 108%, rgba(127, 166, 106, 0.2), transparent 60%),
+    radial-gradient(700px 420px at 55% 50%, rgba(253, 246, 231, 0.5), transparent 70%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.4;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- shell (index.html: #game-shell > #hud/#game-container/#bottom-nav)
+   O diorama é ESTÁVEL: os menus abrem como modais sobre o canvas — nunca há
+   coluna lateral, logo o Phaser nunca é redimensionado ao navegar. */
+
+#game-shell {
+  height: 100dvh;
+  display: grid;
+  grid-template-areas:
+    "hud"
+    "game"
+    "nav";
+  grid-template-rows: auto 1fr auto;
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+
+#hud {
+  grid-area: hud;
+}
+
+#game-container {
+  grid-area: game;
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  /* moldura escura arredondada — a "janela" para o diorama (Kamaeru) */
+  border: 3px solid var(--frame);
+  background: #e6e3c2; /* gramado suave atrás do canvas */
+  box-shadow:
+    inset 0 0 0 2px rgba(253, 246, 231, 0.55),
+    var(--shadow);
+}
+
+/* vinheta suave por cima do canvas (não intercepta cliques) */
+#game-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 90% at 50% 42%, transparent 62%, rgba(74, 55, 40, 0.16) 100%);
+  z-index: 5;
+}
+
+#game-container canvas {
+  display: block;
+}
+
+#bottom-nav {
+  grid-area: nav;
+  display: flex;
+  justify-content: center;
+}

@@ -1,0 +1,948 @@
+/* modal.css — sistema de janelas modais (Hóspedes / Construir / Hotel) e o
+   idioma visual compartilhado: moldura "papel & madeira", medalhão de ícone,
+   costura pontilhada, chips e cartões com acabamento de conto de fadas.
+   Os modais abrem POR CIMA do diorama — o canvas nunca é redimensionado. */
+
+/* --- camada + fundo ----------------------------------------------------------- */
+
+.modal-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(64, 46, 30, 0.44);
+  backdrop-filter: blur(3px) saturate(0.85);
+  -webkit-backdrop-filter: blur(3px) saturate(0.85);
+  pointer-events: auto;
+  animation: modal-fade 200ms ease;
+}
+
+.modal-backdrop.closing {
+  animation: modal-fade-out 170ms ease forwards;
+}
+
+@keyframes modal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modal-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* --- janela (moldura dupla de papel sobre madeira) ------------------------------ */
+
+.modal-window {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(120% 60px at 50% 0%, rgba(255, 255, 255, 0.65), transparent 70%),
+    linear-gradient(178deg, #fefaf0 0%, var(--paper) 34%, #f7ecd6 100%);
+  border: 3px solid #8a6a4b;
+  border-radius: 26px;
+  box-shadow:
+    0 0 0 6px rgba(253, 246, 231, 0.9),
+    0 0 0 7.5px rgba(138, 106, 79, 0.5),
+    inset 0 2px 0 rgba(255, 255, 255, 0.65),
+    0 24px 60px -12px rgba(45, 30, 18, 0.5),
+    0 8px 20px rgba(45, 30, 18, 0.28);
+  animation: modal-pop 320ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.modal-window.closing {
+  animation: modal-pop-out 170ms ease forwards;
+}
+
+@keyframes modal-pop {
+  0% { opacity: 0; transform: translateY(20px) scale(0.92); }
+  62% { opacity: 1; transform: translateY(-3px) scale(1.012); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes modal-pop-out {
+  to { opacity: 0; transform: translateY(10px) scale(0.97); }
+}
+
+/* --- cabeçalho -------------------------------------------------------------------- */
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px 12px 16px;
+  flex: none;
+}
+
+.modal-medallion {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 15px;
+  background: linear-gradient(160deg, #f7e3c8, #f0d3ae);
+  border: 2px solid rgba(138, 106, 79, 0.45);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.7), 0 2px 6px rgba(74, 55, 40, 0.18);
+  color: var(--accent-deep);
+}
+
+.modal-icon {
+  width: 26px;
+  height: 26px;
+  font-size: 26px;
+}
+
+.modal-title-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: 0.2px;
+}
+
+.modal-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  letter-spacing: 0.2px;
+}
+
+.modal-subtitle-icon {
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
+  flex: none;
+}
+
+.modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  margin-left: auto;
+  border: 2px solid rgba(138, 106, 79, 0.4);
+  border-radius: 50%;
+  background: var(--paper-warm);
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-size: 16px;
+  transition: background var(--speed) ease, color var(--speed) ease, transform var(--speed) ease;
+}
+
+.modal-close .hud-icon,
+.modal-close svg {
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+}
+
+.modal-close:hover {
+  background: #f3ddb8;
+  color: var(--ink);
+}
+
+.modal-close:active {
+  transform: scale(0.92);
+}
+
+.modal-close:focus-visible {
+  outline: 3px solid rgba(192, 107, 69, 0.45);
+  outline-offset: 2px;
+}
+
+/* versão compacta para os cartões flutuantes */
+.floating-close {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.floating-close .hud-icon,
+.floating-close svg {
+  width: 13px;
+  height: 13px;
+  font-size: 13px;
+}
+
+/* --- costura pontilhada (caderno de receitas) ------------------------------------- */
+
+.modal-seam {
+  height: 2px;
+  margin: 0 20px;
+  flex: none;
+  background-image: radial-gradient(circle, rgba(138, 106, 79, 0.42) 1.4px, transparent 1.7px);
+  background-size: 10px 2px;
+  background-repeat: repeat-x;
+  background-position: center;
+}
+
+/* --- corpo --------------------------------------------------------------------------- */
+
+.modal-body {
+  /* min-height: 0 é o que permite o corpo rolar dentro da janela flex —
+     sem ele o corpo empurra a moldura para fora da tela. */
+  min-height: 0;
+  padding: 14px 18px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* fade na base quando há conteúdo além do corte — o scroll "derrete" em vez
+   de fatiar um card no meio do texto */
+.modal-body.scrollable {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+}
+
+.modal-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.modal-body::-webkit-scrollbar-thumb {
+  background: rgba(74, 55, 40, 0.22);
+  border-radius: 999px;
+}
+
+.modal-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* --- chips compartilhados -------------------------------------------------------------- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.chip-personality {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  border: 1.5px solid rgba(192, 107, 69, 0.28);
+}
+
+.chip-stay {
+  background: var(--gold-soft);
+  color: #8a6414;
+  border: 1.5px solid rgba(217, 164, 65, 0.35);
+}
+
+.chip-kind {
+  background: rgba(74, 55, 40, 0.08);
+  color: var(--ink-soft);
+}
+
+/* =============================================================================
+   Hóspedes
+   ============================================================================= */
+
+.guest-offer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.guest-offer-card {
+  padding: 12px 14px;
+  border: 2px solid var(--panel-border);
+  border-radius: 18px;
+  background: linear-gradient(175deg, #fffdf6, #fdf3df);
+  box-shadow: var(--shadow-soft);
+  animation: offer-in 260ms ease backwards;
+  animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+@keyframes offer-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.guest-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.guest-avatar-frame,
+.cat-avatar-frame {
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 30%, #fdf0d9, #f3ddb8);
+  border: 2px solid rgba(138, 106, 79, 0.4);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.7), 0 2px 6px rgba(74, 55, 40, 0.14);
+}
+
+.guest-avatar-frame {
+  width: 72px;
+  height: 72px;
+}
+
+.cat-avatar {
+  width: 56px;
+  height: 56px;
+  image-rendering: pixelated;
+}
+
+.cat-avatar-lg {
+  width: 52px;
+  height: 52px;
+}
+
+.guest-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.guest-name {
+  margin: 0 0 5px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.guest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guest-prefers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.guest-prefers .hud-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  flex: none;
+}
+
+.guest-pay {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--gold-soft);
+  border: 1.5px solid rgba(217, 164, 65, 0.38);
+}
+
+.guest-pay-total {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #8a6414;
+  font-variant-numeric: tabular-nums;
+}
+
+.guest-pay-detail {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.guest-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.guest-actions .btn-accept {
+  flex: 1;
+}
+
+/* estado vazio */
+.guest-empty {
+  text-align: center;
+  padding: 26px 12px 18px;
+}
+
+.guest-empty-medallion {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 32%, #fdf0d9, #f3ddb8);
+  border: 2px dashed rgba(138, 106, 79, 0.45);
+  color: var(--accent-deep);
+}
+
+.guest-empty .hud-icon {
+  width: 36px;
+  height: 36px;
+  font-size: 36px;
+}
+
+.guest-empty .panel-empty {
+  margin: 0 auto;
+  max-width: 340px;
+}
+
+/* escolha de quarto (inline ao aceitar) */
+.room-chooser {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(217, 134, 95, 0.1);
+  border: 1.5px dashed rgba(192, 107, 69, 0.4);
+}
+
+.room-chooser-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.room-chooser-empty {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--red);
+  font-weight: 700;
+}
+
+.room-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.room-choice {
+  width: 100%;
+}
+
+/* checkouts */
+.checkout-section {
+  margin-top: 16px;
+}
+
+.checkout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkout-item {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(127, 166, 106, 0.12);
+  border: 1.5px solid rgba(127, 166, 106, 0.28);
+}
+
+.checkout-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.checkout-name {
+  font-weight: 800;
+}
+
+.checkout-stars {
+  color: var(--gold);
+  font-size: 16px;
+  letter-spacing: 2px;
+}
+
+.checkout-review {
+  margin: 4px 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.checkout-reward {
+  font-size: 13px;
+  font-weight: 800;
+  color: #4d6b3d;
+}
+
+/* =============================================================================
+   Construir
+   ============================================================================= */
+
+.room-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.room-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 11px 12px;
+  min-height: 60px;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: rgba(74, 55, 40, 0.06);
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  transition: background var(--speed) ease, border-color var(--speed) ease, transform var(--speed) ease;
+}
+
+.room-chip:hover {
+  transform: translateY(-1px);
+}
+
+.room-chip-name {
+  font-weight: 800;
+  font-size: 14.5px;
+}
+
+.room-chip-sub {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.room-chip.active {
+  background: var(--accent);
+  border-color: var(--accent-deep);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), var(--shadow-soft);
+}
+
+.room-chip.active .room-chip-sub {
+  color: #fff7ef;
+}
+
+.room-chip.locked {
+  opacity: 0.55;
+}
+
+/* passos 2 e 3 */
+.build-slot-section,
+.build-catalog-section {
+  margin-top: 16px;
+}
+
+/* linha-resumo de passo concluído (mantém o foco no passo corrente) */
+.step-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  border: 1.5px solid rgba(127, 166, 106, 0.4);
+}
+
+.step-summary-label {
+  font-weight: 800;
+  font-size: 14px;
+  color: #4d6b3d;
+}
+
+.slot-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.slot-list.collapsed {
+  display: flex;
+}
+
+.slot-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(74, 55, 40, 0.05);
+  border: 2px solid transparent;
+  transition: border-color var(--speed) ease, background var(--speed) ease;
+}
+
+.slot-tile.selected {
+  border-color: var(--accent);
+  background: rgba(217, 134, 95, 0.12);
+  box-shadow: 0 0 0 3px rgba(217, 134, 95, 0.22);
+}
+
+.slot-tile.occupied {
+  background: rgba(127, 166, 106, 0.09);
+}
+
+.slot-tile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.slot-name {
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.slot-accepts,
+.slot-occupied {
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+/* zona de status com altura fixa: o vão até o botão fica idêntico em todos
+   os tiles da grade, independentemente do nº de categorias aceitas */
+.slot-accepts {
+  min-height: 3.7em;
+}
+
+/* equaliza a linha de base dos botões entre tiles de alturas distintas */
+.slot-tile-action {
+  margin-top: auto;
+}
+
+.slot-tile-preview {
+  display: grid;
+  place-items: center;
+  height: 48px;
+  border-radius: 10px;
+  background: rgba(255, 251, 243, 0.85);
+  border: 1.5px solid rgba(138, 106, 79, 0.22);
+}
+
+/* espaço vazio: caixinha tracejada de "encaixe" — mesma altura do ocupado */
+.slot-tile-preview.empty {
+  background: transparent;
+  border: 2px dashed rgba(138, 106, 79, 0.32);
+  color: rgba(138, 106, 79, 0.55);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.slot-tile-preview img {
+  max-height: 40px;
+  max-width: 64px;
+  image-rendering: pixelated;
+}
+
+/* catálogo */
+.catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.catalog-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 2px solid var(--panel-border);
+  border-radius: 16px;
+  background: linear-gradient(175deg, #fffdf6, #fdf3df);
+}
+
+.catalog-item.locked {
+  opacity: 0.6;
+}
+
+.catalog-preview {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  flex: none;
+  border-radius: 12px;
+  background: rgba(74, 55, 40, 0.06);
+  border: 1.5px solid rgba(138, 106, 79, 0.22);
+}
+
+.catalog-preview img {
+  max-width: 48px;
+  max-height: 48px;
+  image-rendering: pixelated;
+}
+
+.catalog-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.catalog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.catalog-name {
+  font-weight: 800;
+  font-size: 14.5px;
+}
+
+.catalog-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.catalog-stat {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(127, 166, 106, 0.14);
+  color: #4d6b3d;
+}
+
+.catalog-stat.stat-fun {
+  background: rgba(217, 164, 65, 0.18);
+  color: #8a6414;
+}
+
+.catalog-stat.stat-calm {
+  background: rgba(176, 158, 94, 0.2);
+  color: #6f6234;
+}
+
+.catalog-category {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(74, 55, 40, 0.08);
+  color: var(--ink-soft);
+}
+
+.catalog-locked {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent-deep);
+}
+
+.catalog-purchase {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+}
+
+.catalog-price {
+  font-weight: 800;
+  font-size: 16px;
+  color: var(--accent-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+/* =============================================================================
+   Hotel
+   ============================================================================= */
+
+.hotel-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hotel-room-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 2px solid var(--panel-border);
+  border-radius: 16px;
+  background: linear-gradient(175deg, #fffdf6, #fdf3df);
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  min-height: 64px;
+  transition: transform var(--speed) ease, box-shadow var(--speed) ease;
+}
+
+.hotel-room-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-soft);
+}
+
+.hotel-room-card:active {
+  transform: scale(0.985);
+}
+
+.hotel-room-card.locked {
+  background: rgba(217, 134, 95, 0.08);
+}
+
+.hotel-room-medallion {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 13px;
+  background: linear-gradient(160deg, #f7e3c8, #f0d3ae);
+  border: 2px solid rgba(138, 106, 79, 0.4);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.65);
+  color: var(--accent-deep);
+}
+
+.hotel-room-medallion .hud-icon {
+  width: 22px;
+  height: 22px;
+  font-size: 22px;
+}
+
+.hotel-room-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hotel-room-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hotel-room-name {
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.hotel-room-kind {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--ink-soft);
+  font-weight: 800;
+}
+
+.hotel-hint {
+  margin-top: 10px;
+}
+
+.badge {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.badge-free {
+  background: var(--green-soft);
+  color: #4d6b3d;
+  border: 1.5px solid rgba(127, 166, 106, 0.45);
+}
+
+.badge-occupied {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  border: 1.5px solid rgba(192, 107, 69, 0.35);
+}
+
+.badge-locked {
+  background: rgba(74, 55, 40, 0.07);
+  color: var(--ink-soft);
+  border: 1.5px dashed rgba(74, 55, 40, 0.32);
+}
+
+.caretaker-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(127, 166, 106, 0.12);
+  border: 1.5px solid rgba(127, 166, 106, 0.3);
+}
+
+.caretaker-box .card-section-title {
+  margin-top: 0;
+}
+
+.caretaker-task {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #4d6b3d;
+}
+
+/* --- telas estreitas ---------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-header {
+    padding: 14px 14px 10px 12px;
+  }
+
+  .modal-body {
+    padding: 12px 14px 14px;
+  }
+
+  .modal-seam {
+    margin: 0 16px;
+  }
+}

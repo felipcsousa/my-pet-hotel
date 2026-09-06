@@ -1,0 +1,379 @@
+/* components.css — cartões, botões, HUD, navegação e camada flutuante.
+   (Split de game.css; consome os tokens de base.css.)
+   Acabamento "papel & madeira": cartões creme com borda marrom, títulos na
+   display arredondada, botões-pílula, ícones SVG inline. */
+
+/* --- cartões ------------------------------------------------------------------- */
+
+.floating-card {
+  background:
+    radial-gradient(120% 60px at 50% 0%, rgba(255, 255, 255, 0.55), transparent 70%),
+    var(--panel);
+  backdrop-filter: blur(6px);
+  border: 2px solid var(--panel-border);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.6),
+    var(--shadow);
+  padding: 10px 14px 14px;
+}
+
+.floating-card-header {
+  display: flex;
+  justify-content: flex-end;
+  margin: -2px -4px 4px 0;
+}
+
+.panel-title {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.card-section-title {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1.1px;
+  color: var(--ink-soft);
+}
+
+.panel-empty {
+  margin: 6px 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.panel-hint {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+/* --- botões (≥44px, sem hover obrigatório — GRD §123) ---------------------------- */
+
+.btn {
+  min-height: 44px;
+  padding: 9px 18px;
+  border: none;
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 800;
+  color: #fff7ef;
+  background: var(--accent);
+  cursor: pointer;
+  box-shadow: var(--shadow-soft), inset 0 -2px 0 rgba(74, 55, 40, 0.18);
+  transition: transform var(--speed) ease, background var(--speed) ease, opacity var(--speed) ease,
+    box-shadow var(--speed) ease;
+}
+
+.btn:active {
+  transform: scale(0.96);
+}
+
+.btn:focus-visible {
+  outline: 3px solid rgba(192, 107, 69, 0.45);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: var(--accent-deep);
+  transform: translateY(-1px);
+}
+
+.btn-secondary {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.btn-secondary:not(:disabled):hover {
+  background: #ecd0ba;
+}
+
+.btn-small {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.btn-ghost {
+  background: var(--paper);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow-soft);
+  border: 1.5px solid var(--panel-border);
+}
+
+.btn-ghost:hover {
+  background: var(--paper-warm);
+  color: var(--ink);
+}
+
+/* --- HUD (Kamaeru: cartõezinhos de papel soltos, ícones, mini-barras) ------------- */
+
+.hud-root {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  padding: 5px 16px 5px 12px;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1.5px solid var(--panel-border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-soft);
+  user-select: none;
+}
+
+.hud-brand .hud-icon {
+  font-size: 20px;
+  color: var(--accent-deep);
+}
+
+.hud-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 14px 4px 8px;
+  background: var(--paper);
+  border: 2px solid rgba(138, 106, 79, 0.5);
+  border-radius: 999px;
+  box-shadow: var(--shadow-soft);
+}
+
+.hud-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  font-size: 22px; /* os SVGs escalam por 1em */
+}
+
+.hud-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.hud-chip-column {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hud-chip-value {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.hud-chip-sub {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--ink-soft);
+  line-height: 1;
+}
+
+.hud-money .hud-chip-value {
+  font-size: 19px;
+  color: var(--ink);
+}
+
+.hud-bar {
+  width: 80px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e8dcc3;
+  box-shadow: inset 0 0 0 1px rgba(138, 106, 79, 0.25);
+  overflow: hidden;
+}
+
+.hud-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 300ms ease;
+}
+
+.hud-rep .hud-bar-fill {
+  background: #7fa06b;
+}
+
+.hud-day .hud-bar-fill {
+  background: #d98e4a;
+}
+
+.speed-control {
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0;
+  background: var(--paper);
+  border: 2px solid rgba(138, 106, 79, 0.5);
+  border-radius: 999px;
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+
+.btn-speed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 36px;
+  min-width: 48px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  box-shadow: none;
+}
+
+.btn-speed + .btn-speed {
+  border-left: 2px solid #e8dcc3;
+}
+
+.btn-speed .hud-icon {
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+}
+
+.btn-speed.active {
+  background: #e9d9b8;
+  color: var(--ink);
+}
+
+.hud-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  min-width: 46px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 2px solid rgba(138, 106, 79, 0.5);
+  color: var(--ink-soft);
+  font-weight: 800;
+  font-size: 13px;
+  box-shadow: var(--shadow-soft);
+}
+
+.hud-icon-btn .hud-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+.hud-icon-btn:hover {
+  background: var(--paper-warm);
+}
+
+.hud-icon-btn.is-off {
+  color: var(--red);
+  border-color: rgba(194, 94, 76, 0.5);
+}
+
+/* --- navegação inferior (pílulas com ícone, cartão de papel) ------------------------ */
+
+.bottom-nav-root {
+  display: flex;
+  gap: 12px;
+}
+
+.btn-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 150px;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1.5px solid var(--panel-border);
+}
+
+.btn-nav .hud-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  color: var(--accent-deep);
+}
+
+.btn-nav.active {
+  background: var(--accent);
+  color: #fff7ef;
+  border-color: var(--accent-deep);
+}
+
+.btn-nav.active .hud-icon {
+  color: #fff7ef;
+}
+
+/* --- camada flutuante (CatPanel / RoomPanel / Debug) --------------------------------- */
+
+.floating-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.floating-card {
+  pointer-events: auto;
+  width: min(320px, calc(100% - 24px));
+  animation: pop-in 240ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
