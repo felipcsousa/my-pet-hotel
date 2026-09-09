@@ -4,9 +4,10 @@
 // HotelTab — modal Hotel (GRD §77): cartões de sala com status + zelador.
 
 import type { GameSimulation } from "../simulation/GameSimulation";
-import type { RoomId, RoomState } from "../types/game";
+import type { RoomInstanceId, RoomInstanceState } from "../types/game";
 import { getFurnitureDefinition } from "../data/furniture";
-import { getRoomDefinition, roomUnlockLevelRequirement } from "../data/rooms";
+import { getRoomType, instanceUnlockRequirement, isProductionRoom } from "../data/roomTypes";
+import { getRecipe } from "../data/production";
 import { balance } from "../data/balance";
 import { computeRoomAttributes } from "../simulation/Room";
 import { audio } from "../audio/AudioService";
@@ -18,6 +19,8 @@ import {
   furnitureImage,
   handleResult,
   iconSpan,
+  Keyed,
+  signature,
   type NeedDots,
   type UiHooks
 } from "./dom";
@@ -32,12 +35,17 @@ import { Modal } from "./Modal";
 export class RoomPanel {
   private readonly sim: GameSimulation;
   private readonly hooks: UiHooks;
-  private selectedRoomId: RoomId | null = null;
+  private selectedRoomId: RoomInstanceId | null = null;
 
   private root!: HTMLElement;
   private body!: HTMLElement;
-  private shownKey = "";
+  private shownKey = new Keyed();
   private hygieneDots: NeedDots | null = null;
+  /** Seção de produção (salas produtivas — v0.3). */
+  private productionBox: HTMLElement | null = null;
+  private productionKey = new Keyed();
+  /** §24: balde de higiene exibido (dots quantizam de 20 em 20). */
+  private shownHygiene = -1;
 
   constructor(sim: GameSimulation, hooks: UiHooks) {
     this.sim = sim;
@@ -65,7 +73,12 @@ export class RoomPanel {
     container.appendChild(this.root);
   }
 
-  setSelectedRoomId(roomId: RoomId | null): void {
+  /** Cartão visível? (há sala selecionada e renderizada — §24). */
+  isVisible(): boolean {
+    return !!this.root && !this.root.hidden;
+  }
+
+  setSelectedRoomId(roomId: RoomInstanceId | null): void {
     this.selectedRoomId = roomId;
   }
 
@@ -73,27 +86,49 @@ export class RoomPanel {
     const room = this.selectedRoomId ? this.sim.getRoom(this.selectedRoomId) : undefined;
     if (!room) {
       this.root.hidden = true;
-      this.shownKey = "";
+      this.shownKey.reset();
+      this.shownHygiene = -1;
       return;
     }
     this.root.hidden = false;
 
-    const key = `${room.id}:${room.furniture.length}:${room.unlocked}:${room.occupantCatId ?? ""}`;
-    if (key !== this.shownKey) {
-      this.shownKey = key;
+    const productive = isProductionRoom(getRoomType(room.typeId));
+    if (
+      this.shownKey.changed(
+        signature(room.id, room.furniture.length, room.unlocked, room.occupantCatId, productive)
+      )
+    ) {
+      this.shownHygiene = -1; // rebuild cria bolinhas novas
       this.rebuild(room);
     }
-    if (this.hygieneDots) this.hygieneDots.set(room.hygiene);
+    // v0.3: fila de produção ao vivo (progresso % muda a cada tick).
+    if (productive && this.productionBox) {
+      const queueKey = signature(
+        room.level,
+        room.production.map(j => `${j.recipeId}:${Math.floor((j.progressGameSeconds / j.durationGameSeconds) * 100)}`).join("|"),
+        this.sim.inventory.meal,
+        this.sim.inventory.linen
+      );
+      if (this.productionKey.changed(queueKey)) this.refreshProduction(room);
+    }
+    // §24: as bolinhas só mudam quando o balde de higiene exibido muda.
+    const bucket = Math.round(room.hygiene / 20);
+    if (this.hygieneDots && bucket !== this.shownHygiene) {
+      this.shownHygiene = bucket;
+      this.hygieneDots.set(room.hygiene);
+    }
   }
 
-  private rebuild(room: RoomState): void {
+  private rebuild(room: RoomInstanceState): void {
     clearChildren(this.body);
-    const def = getRoomDefinition(room.id);
+    this.hygieneDots = null;
+    this.productionBox = null;
+    const type = getRoomType(room.typeId);
     const attrs = computeRoomAttributes(room);
 
     const head = el("header", "room-head");
-    head.appendChild(el("h2", "room-name", def.label));
-    head.appendChild(el("span", "chip chip-kind", strings.hotel.roomKinds[def.kind]));
+    head.appendChild(el("h2", "room-name", this.sim.roomName(room.id)));
+    head.appendChild(el("span", "chip chip-kind", strings.hotel.roomKinds[type.kind]));
     this.body.appendChild(head);
 
     this.body.appendChild(
@@ -101,13 +136,27 @@ export class RoomPanel {
         "div",
         "room-occupant",
         room.occupantCatId
-          ? strings.common.occupiedBy(this.catName(room.occupantCatId))
+          ? strings.common.occupiedBy(this.sim.catName(room.occupantCatId))
           : strings.common.free
       )
     );
 
     if (!room.unlocked) {
       this.body.appendChild(this.buildUnlockBox(room));
+      return;
+    }
+
+    // v0.3: salas produtivas têm fila de produção em vez de mobília (§22-23).
+    if (isProductionRoom(type)) {
+      this.productionBox = el("div", "production-box");
+      this.body.appendChild(this.productionBox);
+      this.productionKey.reset();
+      this.refreshProduction(room);
+      const clean = button(strings.room.clean, "btn btn-ghost");
+      clean.addEventListener("click", () =>
+        handleResult(this.sim.cleanRoom(room.id), { successMessage: strings.room.cleanedToast })
+      );
+      this.body.appendChild(clean);
       return;
     }
 
@@ -191,16 +240,76 @@ export class RoomPanel {
     this.body.appendChild(actions);
   }
 
-  private buildUnlockBox(room: RoomState): HTMLElement {
-    const def = getRoomDefinition(room.id);
-    const requiredLevel = roomUnlockLevelRequirement[room.id] ?? 1;
+  /** v0.3: fila de produção + iniciar/coletar (§29-30). */
+  private refreshProduction(room: RoomInstanceState): void {
+    if (!this.productionBox) return;
+    clearChildren(this.productionBox);
+    this.productionBox.appendChild(el("h3", "card-section-title", strings.v03.productionTitle));
+
+    const slots = balance.production.queueSlotsByLevel[room.level as 1 | 2 | 3];
+    this.productionBox.appendChild(
+      el("p", "panel-hint", strings.v03.productionSlots(room.production.length, slots))
+    );
+
+    const ready = room.production.filter(j => j.progressGameSeconds >= j.durationGameSeconds);
+    if (room.production.length === 0) {
+      this.productionBox.appendChild(el("p", "panel-empty", strings.v03.productionEmpty));
+    } else {
+      const list = el("ul", "production-list");
+      for (const job of room.production) {
+        const recipe = getRecipe(job.recipeId);
+        const pct = Math.floor((job.progressGameSeconds / job.durationGameSeconds) * 100);
+        const li = el("li", job.progressGameSeconds >= job.durationGameSeconds ? "production-item ready" : "production-item");
+        li.appendChild(
+          el(
+            "span",
+            "production-label",
+            pct >= 100 ? strings.v03.productionReady : strings.v03.productionRunning(recipe.label, pct)
+          )
+        );
+        list.appendChild(li);
+      }
+      this.productionBox.appendChild(list);
+    }
+
+    // Iniciar produção (respeita fila/cap — o Result explica se falhar).
+    const queueFull = room.production.length >= slots;
+    for (const recipeId of ["meal", "linen"] as const) {
+      const recipe = getRecipe(recipeId);
+      if (recipe.roomTypeId !== room.typeId) continue;
+      const startBtn = button(
+        recipeId === "meal" ? strings.v03.startMeal : strings.v03.startLinen,
+        "btn btn-secondary btn-small"
+      );
+      startBtn.disabled = queueFull;
+      startBtn.addEventListener("click", () =>
+        handleResult(this.sim.startProduction(room.id, recipeId))
+      );
+      this.productionBox.appendChild(startBtn);
+    }
+
+    // Coletar (§30): destacado quando há algo pronto.
+    if (ready.length > 0) {
+      const collectBtn = button(strings.v03.collect, "btn btn-primary btn-small");
+      collectBtn.addEventListener("click", () =>
+        handleResult(this.sim.collectProduction(room.id))
+      );
+      this.productionBox.appendChild(collectBtn);
+    }
+  }
+
+  private buildUnlockBox(room: RoomInstanceState): HTMLElement {
+    const type = getRoomType(room.typeId);
+    const requirement = instanceUnlockRequirement(type, room);
+    const requiredLevel = requirement?.reputationLevel ?? 1;
+    const cost = requirement?.cost ?? 0;
     const box = el("div", "unlock-box");
 
     const levelOk = this.sim.reputationLevel() >= requiredLevel;
     if (!levelOk) {
       box.appendChild(el("p", "unlock-requirement", strings.room.unlockRequires(requiredLevel)));
     }
-    const unlockBtn = button(strings.room.unlock(money(def.unlockCost)), "btn btn-primary");
+    const unlockBtn = button(strings.room.unlock(money(cost)), "btn btn-primary");
     unlockBtn.disabled = !levelOk;
     unlockBtn.addEventListener("click", () => {
       // toast + save acontecem via evento room-unlocked no GameApp.
@@ -212,16 +321,13 @@ export class RoomPanel {
     return box;
   }
 
-  private refill(roomId: RoomId, instanceId: string): void {
+  private refill(roomId: RoomInstanceId, instanceId: string): void {
     handleResult(this.sim.refillFood(roomId, instanceId), {
       onSuccess: () => audio.playSfx("purchase"),
       successMessage: strings.room.refillToast
     });
   }
 
-  private catName(catId: string): string {
-    return this.sim.getCat(catId)?.name ?? catId;
-  }
 }
 
 // =============================================================================
@@ -234,9 +340,11 @@ export class HotelTab {
   private readonly modal = new Modal();
 
   private roomList!: HTMLElement;
-  private roomKey = "";
   private caretakerBox!: HTMLElement;
-  private caretakerKey = "";
+  /** §24: dirty-key de salas + ocupação + zelador — igual ⇒ tick sem trabalho.
+      As seções (refreshRooms/refreshCaretaker) rodam SÓ sob este gate — as
+      chaves internas duplicadas que existiam aqui foram colapsadas nele. */
+  private key = new Keyed();
 
   constructor(sim: GameSimulation, hooks: UiHooks) {
     this.sim = sim;
@@ -256,24 +364,44 @@ export class HotelTab {
 
   setVisible(visible: boolean): void {
     if (visible) {
-      this.roomKey = "";
-      this.caretakerKey = "";
-      this.modal.open({
-        title: strings.hotel.title,
-        icon: icons.hotel,
-        width: 580,
-        onClose: () => this.hooks.closeTab("hotel")
-      });
-      this.modal.body.scrollTop = 0;
-      this.refresh();
+      this.key.reset();
+      this.modal.openPanel(
+        {
+          title: strings.hotel.title,
+          icon: icons.hotel,
+          width: 580,
+          onClose: () => this.hooks.closeTab("hotel")
+        },
+        () => this.refresh()
+      );
     } else {
       this.modal.close();
     }
   }
 
+  /** Modal aberto? (§24 — painel invisível não faz trabalho de refresh.) */
+  isVisible(): boolean {
+    return this.modal.isOpen;
+  }
+
   refresh(): void {
     if (!this.modal.isOpen) return;
-    const guests = this.sim.rooms.filter(r => r.occupantCatId !== null).length;
+    const caretaker = this.sim.caretaker;
+    const guests = this.sim.occupiedCount();
+    if (
+      !this.key.changed(
+        signature(
+          this.sim.rooms
+            .map(r => `${r.id}:${r.unlocked}:${r.occupantCatId ?? ""}:${Math.round(r.hygiene / 20)}`)
+            .join("|"),
+          `${guests}/${this.sim.rooms.length}`,
+          caretaker.hired,
+          caretaker.currentTask ? caretaker.currentTask.kind : "none"
+        )
+      )
+    ) {
+      return;
+    }
     this.modal.setSubtitle(strings.hotel.roomsSubtitle(guests, this.sim.rooms.length));
     this.refreshRooms();
     this.refreshCaretaker();
@@ -281,41 +409,36 @@ export class HotelTab {
   }
 
   private refreshRooms(): void {
-    const key = this.sim.rooms
-      .map(r => `${r.id}:${r.unlocked}:${r.occupantCatId ?? ""}:${Math.round(r.hygiene / 20)}`)
-      .join("|");
-    if (key === this.roomKey) return;
-    this.roomKey = key;
-
     clearChildren(this.roomList);
     for (const room of this.sim.rooms) {
-      const def = getRoomDefinition(room.id);
+      const type = getRoomType(room.typeId);
       const card = el("button", "hotel-room-card");
       card.type = "button";
 
       // Medalhão por tipo de sala (privado/comum/serviço).
       const medallion = el("span", "hotel-room-medallion");
       const kindIcon =
-        def.kind === "private" ? icons.cat : def.kind === "common" ? icons.sparkle : icons.broom;
+        type.kind === "private" ? icons.cat : type.kind === "common" ? icons.sparkle : icons.broom;
       medallion.appendChild(iconSpan(kindIcon, "hud-icon"));
       card.appendChild(medallion);
 
       const info = el("div", "hotel-room-info");
       const head = el("div", "hotel-room-head");
-      head.appendChild(el("span", "hotel-room-name", def.label));
-      head.appendChild(el("span", "hotel-room-kind", strings.hotel.roomKinds[def.kind]));
+      head.appendChild(el("span", "hotel-room-name", this.sim.roomName(room.id)));
+      head.appendChild(el("span", "hotel-room-kind", strings.hotel.roomKinds[type.kind]));
       info.appendChild(head);
       card.appendChild(info);
 
       // Selo de status à direita (o status textual detalhado fica no meio).
       const badge = el("span", "badge");
       if (!room.unlocked) {
+        const requirement = instanceUnlockRequirement(type, room);
         card.classList.add("locked");
         badge.classList.add("badge-locked");
-        badge.textContent = strings.room.unlock(money(def.unlockCost));
+        badge.textContent = strings.room.unlock(money(requirement?.cost ?? 0));
       } else if (room.occupantCatId) {
         badge.classList.add("badge-occupied");
-        badge.textContent = strings.common.occupiedBy(this.catName(room.occupantCatId));
+        badge.textContent = strings.common.occupiedBy(this.sim.catName(room.occupantCatId));
       } else {
         badge.classList.add("badge-free");
         badge.textContent = strings.common.free;
@@ -332,10 +455,6 @@ export class HotelTab {
 
   private refreshCaretaker(): void {
     const caretaker = this.sim.caretaker;
-    const key = `${caretaker.hired}:${caretaker.currentTask ? caretaker.currentTask.kind : "none"}`;
-    if (key === this.caretakerKey) return;
-    this.caretakerKey = key;
-
     clearChildren(this.caretakerBox);
     this.caretakerBox.appendChild(el("h3", "card-section-title", strings.hotel.caretakerTitle));
 
@@ -360,17 +479,11 @@ export class HotelTab {
     hireBtn.disabled = !levelOk;
     hireBtn.addEventListener("click", () => {
       handleResult(this.sim.hireCaretaker(), {
-        onSuccess: () => {
-          audio.playSfx("purchase");
-          this.caretakerKey = ""; // força re-render
-          this.refreshCaretaker();
-        }
+        // A contratação muda a assinatura do painel: o próximo refresh re-renderiza.
+        onSuccess: () => audio.playSfx("purchase")
       });
     });
     this.caretakerBox.appendChild(hireBtn);
   }
 
-  private catName(catId: string): string {
-    return this.sim.getCat(catId)?.name ?? catId;
-  }
 }

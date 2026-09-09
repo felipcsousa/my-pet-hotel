@@ -5,17 +5,23 @@
 import type { GameSimulation } from "../simulation/GameSimulation";
 import type { CatState } from "../types/game";
 import { getPersonality } from "../data/personalities";
-import { getRoomDefinition } from "../data/rooms";
+import { getFurnitureDefinition } from "../data/furniture";
+import { requestTemplates as resourceTemplates } from "../data/requests";
+import { getRequestTemplate } from "../data/requests";
 import {
   button,
   catAvatar,
   clearChildren,
   createNeedDots,
   el,
+  handleResult,
+  Keyed,
+  signature,
   type NeedDots,
   type UiHooks
 } from "./dom";
 import { icons } from "./icons";
+import { toast } from "./dom";
 import { strings } from "./strings";
 
 export class CatPanel {
@@ -28,11 +34,16 @@ export class CatPanel {
   private dots: NeedDots[] = [];
   private shownCatId: string | null = null;
 
+  private requestRowEl!: HTMLElement;
+  private requestValueEl!: HTMLElement;
+  private requestBtn!: HTMLButtonElement;
   private stressChipEl!: HTMLElement;
   private actionValueEl!: HTMLElement;
   private stayValueEl!: HTMLElement;
   private paymentEl!: HTMLElement;
   private roomEl!: HTMLElement;
+  /** §24: dirty-key dos valores "leves" — igual ⇒ update() não roda. */
+  private updateKey = new Keyed();
 
   constructor(sim: GameSimulation, hooks: UiHooks) {
     this.sim = sim;
@@ -60,20 +71,55 @@ export class CatPanel {
     container.appendChild(this.root);
   }
 
+  /** Cartão visível? (há gato selecionado e renderizado — §24). */
+  isVisible(): boolean {
+    return !!this.root && !this.root.hidden;
+  }
+
   /** Chamado ~8×/s; reconstrói o corpo apenas quando o gato muda. */
   refresh(): void {
     const cat = this.selectedCatId ? this.sim.getCat(this.selectedCatId) : undefined;
     if (!cat) {
       this.root.hidden = true;
       this.shownCatId = null;
+      this.updateKey.reset();
       return;
     }
     this.root.hidden = false;
     if (this.shownCatId !== cat.id) {
       this.shownCatId = cat.id;
+      this.updateKey.reset(); // reconstrução: o update abaixo roda de qualquer forma
       this.rebuild(cat);
     }
+    // §24: bolinhas/textos só são reescritos quando algum valor exibido mudou
+    // (os dots quantizam de 20 em 20, então arredondar aqui não perde troca).
+    const home = this.sim.roomOfCat(cat.id);
+    if (
+      !this.updateKey.changed(
+        signature(
+          Math.round(cat.hunger),
+          Math.round(cat.energy),
+          Math.round(cat.fun),
+          Math.round(cat.stress),
+          `${cat.currentAction}:${cat.actionPhase}`,
+          cat.stayDaysRemaining,
+          cat.basePaymentPerDay,
+          home?.id ?? "",
+          cat.request?.templateId ?? "",
+          cat.request?.fulfilled ?? false,
+          // bônus de recurso: botão habilita quando o inventário cobre
+          cat.request && !cat.request.fulfilled && cat.request.templateId in resourceTemplates
+            ? this.sim.inventory[
+                resourceTemplates[cat.request.templateId as keyof typeof resourceTemplates].resource!
+              ]
+            : 0
+        )
+      )
+    ) {
+      return;
+    }
     this.update(cat);
+    this.refreshRequest(cat);
   }
 
   setSelectedCatId(catId: string | null): void {
@@ -147,6 +193,28 @@ export class CatPanel {
 
     this.roomEl = el("div", "cat-room");
     this.body.appendChild(this.roomEl);
+
+    // v0.3 §36: pedido opcional do hóspede (bônus, nunca exigência).
+    this.requestRowEl = el("div", "cat-request-row");
+    this.requestRowEl.appendChild(el("span", "need-label", strings.v03.requestLabel));
+    this.requestValueEl = el("span", "request-value");
+    this.requestRowEl.appendChild(this.requestValueEl);
+    this.requestBtn = button(strings.v03.requestAttend, "btn btn-small btn-primary");
+    this.requestBtn.addEventListener("click", () => {
+      if (this.shownCatId) {
+        handleResult(this.sim.fulfillRequest(this.shownCatId), {
+          onSuccess: () => {
+            const cat = this.sim.getCat(this.shownCatId!);
+            if (cat?.request) {
+              const bonus = getRequestTemplate(cat.request.templateId).bonusMoney;
+              toast(strings.v03.requestAttendingToast(cat.name, `$${bonus}`), "success");
+            }
+          }
+        });
+      }
+    });
+    this.requestRowEl.appendChild(this.requestBtn);
+    this.body.appendChild(this.requestRowEl);
   }
 
   // --- atualização leve (a cada tick) --------------------------------------------
@@ -174,10 +242,41 @@ export class CatPanel {
         : strings.catPanel.stayDays(cat.stayDaysRemaining);
     this.paymentEl.textContent = strings.catPanel.paymentPerDay(cat.basePaymentPerDay);
 
-    const home = this.sim.rooms.find(r => r.occupantCatId === cat.id);
+    const home = this.sim.roomOfCat(cat.id);
     this.roomEl.textContent = home
-      ? `${strings.catPanel.room}: ${getRoomDefinition(home.id).label}`
+      ? `${strings.catPanel.room}: ${this.sim.roomName(home.id)}`
       : "";
+  }
+
+  /** v0.3 §36: estado do pedido (aguardando/atendido + botão Atender). */
+  private refreshRequest(cat: CatState): void {
+    if (!cat.request) {
+      this.requestRowEl.hidden = true;
+      return;
+    }
+    this.requestRowEl.hidden = false;
+    const template = getRequestTemplate(cat.request.templateId);
+    if (cat.request.fulfilled) {
+      this.requestValueEl.textContent = strings.v03.requestFulfilled;
+      this.requestValueEl.className = "request-value fulfilled";
+      this.requestBtn.hidden = true;
+      return;
+    }
+    this.requestValueEl.textContent = template.label;
+    this.requestValueEl.className = "request-value";
+    this.requestBtn.hidden = false;
+    // Habilita só quando o recurso está disponível (pedido de mobília deixa o
+    // Result explicar — a checagem de sala live aqui seria duplicar a sim).
+    if (template.resource) {
+      this.requestBtn.disabled =
+        this.sim.inventory[template.resource] < template.resourceAmount;
+    } else {
+      const home = this.sim.roomOfCat(cat.id);
+      const has = home?.furniture.some(
+        f => getFurnitureDefinition(f.definitionId)?.category === template.furnitureCategory
+      );
+      this.requestBtn.disabled = !has;
+    }
   }
 
   /** Colore a linha da necessidade conforme a folga restante (GRD §79: sem

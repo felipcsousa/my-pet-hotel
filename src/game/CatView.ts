@@ -1,11 +1,13 @@
 // CatView — sprite + animações + tweens de viagem + FX procedurais.
 // NÃO decide nada de gameplay (GRD §94): apenas apresenta o CatState atual.
 // Posição só muda por tween, iniciado quando actionPhase entra em "traveling".
+// Foundation v0.2: os waypoints da viagem vêm da SIMULAÇÃO
+// (CatMovementState.route → resolvedor da cena); a view só acrescenta o
+// prefixo da posição atual e distribui o tempo restante entre os trechos.
 
 import Phaser from "phaser";
-import type { CatActionPhase, CatState } from "../types/game";
+import type { CatActionPhase, CatState, RoutePoint } from "../types/game";
 import { audio } from "../audio/AudioService";
-import { buildCatRoute, type CatRoute } from "./catRouting";
 import { spawnCrumbs, spawnDust, spawnHeart, spawnZzz } from "./Effects";
 import type { CatAnimation } from "./assetManifest";
 import {
@@ -47,7 +49,17 @@ const SCAMPER_MIN_MS = 140;
 const SCAMPER_MAX_MS = 480;
 const SCAMPER_PX_PER_MS = 900 / 1000;
 
-export type CatDestinationResolver = (state: CatState) => { x: number; y: number } | null;
+/** Plano de viagem resolvido pela cena: pontos intermediários + destino final. */
+export interface CatTravelPlan {
+  /** Waypoints na ordem de caminhada, SEM a posição atual do gato. */
+  via: RoutePoint[];
+  /** Ponto de chegada (interação/nav point) — usado no snap de chegada. */
+  destination: RoutePoint;
+}
+
+/** Resolve o plano de viagem do estado do gato (null = não há para onde ir). */
+export type CatTravelResolver = (state: CatState) => CatTravelPlan | null;
+
 export class CatView extends Phaser.GameObjects.Container {
   readonly catId: string;
 
@@ -56,7 +68,7 @@ export class CatView extends Phaser.GameObjects.Container {
   private readonly shadow: Phaser.GameObjects.Image;
   private readonly stressIcon: Phaser.GameObjects.Image;
   private readonly tickTimer: Phaser.Time.TimerEvent;
-  private readonly resolver: CatDestinationResolver;
+  private readonly resolver: CatTravelResolver;
   private readonly getSpeed: () => number;
 
   private baseScale = 1;
@@ -65,9 +77,10 @@ export class CatView extends Phaser.GameObjects.Container {
   /** Rota em andamento + duração FIXA de cada trecho (ms de parede). Os valores
       são agendados UMA vez no início da rota: reler o timer restante da sim a
       cada trecho comprimia os trechos finais e o gato "acelerava" no fim. */
-  private route: CatRoute | null = null;
+  private routePoints: RoutePoint[] = [];
   private legDurationsMs: number[] = [];
   private routeLeg = 0;
+  private destination: RoutePoint | null = null;
   /** Assinatura do alvo de viagem — muda quando a sim re-decide no meio do caminho. */
   private routeKey: string | null = null;
   private breathTween: Phaser.Tweens.Tween | null = null;
@@ -79,7 +92,7 @@ export class CatView extends Phaser.GameObjects.Container {
     scene: Phaser.Scene,
     state: CatState,
     spawn: { x: number; y: number },
-    resolver: CatDestinationResolver,
+    resolver: CatTravelResolver,
     /** Speed atual da sim (1×/2×): converte segundos-sim restantes em ms de parede. */
     getSpeed: () => number
   ) {
@@ -173,30 +186,44 @@ export class CatView extends Phaser.GameObjects.Container {
   }
 
   // ---------------------------------------------------------------------------
-  // Viagem por trechos (catRouting): porta → escada → pouso → destino.
-  // O tempo restante da sim é distribuído entre os trechos por comprimento,
-  // então o último trecho termina junto com o timer da simulação.
+  // Viagem por trechos (waypoints da simulação): prefixo da posição atual →
+  // rota da Navigation (porta → escadas → destino). O tempo restante da sim é
+  // distribuído entre os trechos por comprimento, então o último trecho
+  // termina junto com o timer da simulação.
   // ---------------------------------------------------------------------------
 
   private startTravel(state: CatState, key: string, phaseJustChanged: boolean): void {
     this.routeKey = key;
-    const dest = this.resolver(state);
-    if (!dest) {
+    const plan = this.resolver(state);
+    if (!plan) {
       this.stopTravelTween();
       return;
     }
-    if (Phaser.Math.Distance.Between(this.x, this.y, dest.x, dest.y) < 1.5) {
+    this.destination = plan.destination;
+    if (Phaser.Math.Distance.Between(this.x, this.y, plan.destination.x, plan.destination.y) < 1.5) {
       this.stopTravelTween(); // já está no ponto: aguarda a sim virar a fase
       return;
     }
     this.stopTravelTween();
-    this.route = buildCatRoute({ x: this.x, y: this.y }, dest);
+    // Prefixo da posição atual: o gato caminha de onde está até o primeiro
+    // waypoint da rota da simulação (porta/escada), que já evita paredes.
+    this.routePoints = [{ x: this.x, y: this.y }, ...plan.via, plan.destination];
     // Agenda ALL trechos agora: tempo sim restante → ms de parede (÷ speed),
     // rateado pelo comprimento de cada trecho. Fixo até a rota terminar/re-rotear.
     const remainingWallS = Math.max(state.actionTimeRemaining, 0.05) / Math.max(this.getSpeed(), 1);
     const totalMs = remainingWallS * 1000;
-    this.legDurationsMs = this.route.legLengths.map(len =>
-      this.route && this.route.totalLength > 0 ? (len / this.route.totalLength) * totalMs : 0
+    const lengths: number[] = [];
+    let totalLength = 0;
+    for (let i = 0; i < this.routePoints.length - 1; i++) {
+      const len = Math.hypot(
+        this.routePoints[i + 1].x - this.routePoints[i].x,
+        this.routePoints[i + 1].y - this.routePoints[i].y
+      );
+      lengths.push(len);
+      totalLength += len;
+    }
+    this.legDurationsMs = lengths.map(len =>
+      totalLength > 0 ? (len / totalLength) * totalMs : 0
     );
     this.routeLeg = 0;
     if (phaseJustChanged) spawnDust(this.scene, this.x, this.y);
@@ -204,8 +231,8 @@ export class CatView extends Phaser.GameObjects.Container {
   }
 
   private startNextLeg(): void {
-    if (!this.route) return;
-    const { points } = this.route;
+    if (this.routePoints.length < 2) return;
+    const points = this.routePoints;
     if (this.routeLeg >= points.length - 1) {
       this.travelTween = null;
       return;
@@ -232,8 +259,7 @@ export class CatView extends Phaser.GameObjects.Container {
       onComplete: () => {
         this.routeLeg += 1;
         if (
-          this.route &&
-          this.routeLeg < this.route.points.length - 1 &&
+          this.routeLeg < points.length - 1 &&
           this.currentState?.actionPhase === "traveling"
         ) {
           this.startNextLeg();
@@ -250,15 +276,17 @@ export class CatView extends Phaser.GameObjects.Container {
       this.travelTween.stop();
       this.travelTween = null;
     }
-    this.route = null;
+    this.routePoints = [];
     this.legDurationsMs = [];
     this.routeLeg = 0;
+    this.destination = null;
   }
 
   /** Chegada na interação: snap curto quando perto; "escapa" quando longe. */
   private arriveAtSpot(state: CatState): void {
     this.routeKey = null;
-    const dest = this.resolver(state);
+    const plan = this.resolver(state);
+    const dest = plan?.destination ?? this.destination;
     if (!dest) return;
     const dist = Phaser.Math.Distance.Between(this.x, this.y, dest.x, dest.y);
     if (dist <= SNAP_THRESHOLD_PX) {
@@ -425,7 +453,10 @@ function animationFor(state: CatState): CatAnimation {
   return "idle";
 }
 
-/** Assinatura do alvo de viagem: qualquer mudança de sala/alvo re-rotea a rota. */
+/** Assinatura do alvo de viagem: qualquer mudança de rota/alvo re-rotea. */
 function travelKeyOf(state: CatState): string {
-  return `${state.roomId}|${state.actionTargetId ?? "-"}|${state.navPointId ?? "-"}`;
+  if (state.movement) {
+    return `${state.movement.fromRoomId}>${state.movement.toRoomId}#${state.movement.route.join(",")}`;
+  }
+  return `${state.currentRoomId}|${state.actionTargetId ?? "-"}|${state.navPointId ?? "-"}`;
 }

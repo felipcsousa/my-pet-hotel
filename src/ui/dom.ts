@@ -1,7 +1,7 @@
 // dom.ts — helpers mínimos de DOM + tipos compartilhados da UI (GRD §98: DOM puro,
 // sem framework). Inclui o sistema de toasts para feedback de comandos (TDD §95-96).
 
-import type { Result, RoomId } from "../types/game";
+import type { Result, RoomInstanceId, RoomTypeId } from "../types/game";
 import { audio } from "../audio/AudioService";
 import { dotsAria, reasonText } from "./strings";
 
@@ -21,11 +21,13 @@ export interface UiHooks {
    */
   closeTab(tab: TabId): void;
   selectCat(catId: string | null): void;
-  selectRoom(roomId: RoomId | null): void;
+  selectRoom(roomId: RoomInstanceId | null): void;
   /** Informa a cena Phaser que uma sala entrou (ou saiu) do modo construção. */
-  setBuildRoom(roomId: RoomId | null): void;
+  setBuildRoom(roomId: RoomInstanceId | null): void;
   /** Abre a aba Construir já com a sala selecionada (fluxo "Editar sala"). */
-  openBuildFor(roomId: RoomId): void;
+  openBuildFor(roomId: RoomInstanceId): void;
+  /** v0.3 §49: entra/sai do modo de posicionamento no mundo (ghost). */
+  startPlacement(typeId: RoomTypeId | null): void;
   toast(message: string, kind?: ToastKind): void;
 }
 
@@ -143,6 +145,34 @@ export function toast(message: string, kind: ToastKind = "info"): void {
     window.setTimeout(() => node.remove(), 250);
   }, 3200);
   while (layer.children.length > 3) layer.removeChild(layer.firstChild as ChildNode);
+}
+
+// --- dirty-key de painéis (§24: assinatura de valores → skip de render) -------
+
+/** Junta valores numa chave de assinatura ("a|b|c"); null/undefined viram "". */
+export function signature(
+  ...parts: Array<string | number | boolean | null | undefined>
+): string {
+  return parts.map(p => (p === null || p === undefined ? "" : String(p))).join("|");
+}
+
+/**
+ * Dirty-key de um painel ou seção: changed(key) devolve true só quando a chave
+ * muda (a primeira chamada SEMPRE renderiza); reset() força o próximo changed
+ * a renderizar — painel ficou visível, seleção trocou, passo reabriu.
+ */
+export class Keyed {
+  private lastKey: string | null = null;
+
+  changed(key: string): boolean {
+    if (key === this.lastKey) return false;
+    this.lastKey = key;
+    return true;
+  }
+
+  reset(): void {
+    this.lastKey = null;
+  }
 }
 
 // --- política única de Result (TDD §95-96) ---------------------------------------------

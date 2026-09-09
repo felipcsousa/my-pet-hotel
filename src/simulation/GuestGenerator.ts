@@ -1,10 +1,13 @@
-// GuestGenerator: ofertas de hóspedes (TDD §50-51, GRD §27-28, §37).
-// Nome único do pool, visual aleatório, personalidade aleatória, estadia 1-3 dias.
+// GuestGenerator: ofertas de hóspedes (TDD §50-51, GRD §27-28, §37) + reservas
+// futuras do v0.3 (GRD §38-39). Nome único do pool, visual aleatório,
+// personalidade aleatória, estadia 1-3 dias. Pedidos opcionais vêm do mapa
+// personalidade → pedido (data/requests.ts) — preferências, nunca exigências.
 
-import type { CatSeed, GuestOffer } from "../types/game";
+import type { CatRequest, CatSeed, FutureReservation, GuestOffer } from "../types/game";
 import { balance } from "../data/balance";
 import { catNames, catVisualVariants } from "../data/cats";
 import { personalityList } from "../data/personalities";
+import { personalityRequestMap } from "../data/requests";
 import { pick, type Rng } from "./rng";
 
 /** Escolhe um nome ainda não usado; recicla o pool se esgotar. Marca como usado. */
@@ -23,11 +26,37 @@ export function generateCatSeed(rng: Rng, usedNames: Set<string>): CatSeed {
   };
 }
 
+/** Pedido pela personalidade (null quando não há mapeamento). */
+export function requestForPersonality(personalityId: CatSeed["personalityId"]): CatRequest | null {
+  const templateId = personalityRequestMap[personalityId];
+  return templateId ? { templateId, fulfilled: false } : null;
+}
+
 export function generateGuestOffer(rng: Rng, usedNames: Set<string>, id: string): GuestOffer {
+  const cat = generateCatSeed(rng, usedNames);
   return {
     id,
-    cat: generateCatSeed(rng, usedNames),
+    cat,
     stayDays: pick(rng, balance.stayDaysOptions),
-    basePaymentPerDay: balance.baseStayValuePerDay
+    basePaymentPerDay: balance.baseStayValuePerDay,
+    request: requestForPersonality(cat.personalityId)
+  };
+}
+
+/** Reserva futura ("chegando amanhã") — mesma semente, com dia de chegada. */
+export function generateFutureReservation(
+  rng: Rng,
+  usedNames: Set<string>,
+  id: string,
+  etaDay: number
+): FutureReservation {
+  const seed = generateCatSeed(rng, usedNames);
+  return {
+    id,
+    seed,
+    stayDays: pick(rng, balance.stayDaysOptions),
+    basePaymentPerDay: balance.baseStayValuePerDay,
+    request: requestForPersonality(seed.personalityId),
+    etaDay
   };
 }

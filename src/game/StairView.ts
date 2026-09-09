@@ -1,12 +1,13 @@
-// StairView — escadas FUNCIONAIS que conectam cada quarto privado ao térreo
-// (a antiga escada decorativa da área comum não conectava andar nenhum).
+// StairView — escadas FUNCIONAIS que conectam cada quarto privado ao andar de
+// baixo (a antiga escada decorativa da área comum não conectava andar nenhum).
 // Desenhada no nível da cena (profundidade 2): acima dos fundos das salas (0),
 // abaixo de decor/móveis (8/687) e gatos (248+). Geometria vem de
-// stairwayFor() em data/rooms.ts — a MESMA rota que os gatos caminham.
+// stairwayForRoom() em world/hotelGeometry.ts — a MESMA rota que os gatos caminham.
 
 import Phaser from "phaser";
-import type { RoomId } from "../types/game";
-import { roomDefinitions, stairwayFor } from "../data/rooms";
+import type { RoomInstanceState } from "../types/game";
+import { findRoomType } from "../data/roomTypes";
+import { stairwayForRoom, type Stairway } from "../world/hotelGeometry";
 
 // Paleta da escada (mesma madeira das portas/janelas, tratamento sticker).
 const STAIR_TREAD = 0xd9b285;
@@ -20,13 +21,24 @@ const SHAFT_DARK = 0x4a3728;
 const STEPS = 9;
 const DOORMAT_COLOR = 0xe6d3ac;
 
+/** Extrai as escadas das instâncias (tipos com `stair`). */
+export function stairwaysForRooms(rooms: readonly RoomInstanceState[]): Stairway[] {
+  const stairs: Stairway[] = [];
+  for (const room of rooms) {
+    const type = findRoomType(room.typeId);
+    if (!type) continue;
+    const stair = stairwayForRoom(type, room.placement);
+    if (stair) stairs.push(stair);
+  }
+  return stairs;
+}
+
 export class StairView extends Phaser.GameObjects.Container {
-  constructor(scene: Phaser.Scene, roomIds: RoomId[]) {
+  constructor(scene: Phaser.Scene, stairs: Stairway[]) {
     super(scene, 0, 0);
 
-    for (const roomId of roomIds) {
-      const stair = stairwayFor(roomId);
-      if (stair) this.drawStaircase(stair.top, stair.bottom);
+    for (const stair of stairs) {
+      this.drawStaircase(stair.top, stair.bottom);
     }
 
     scene.add.existing(this);
@@ -117,9 +129,4 @@ export class StairView extends Phaser.GameObjects.Container {
 
     this.add(g);
   }
-}
-
-/** Ids dos quartos que possuem escada (ordem das definições). */
-export function privateRoomIds(): RoomId[] {
-  return roomDefinitions.filter(r => r.kind === "private").map(r => r.id);
 }

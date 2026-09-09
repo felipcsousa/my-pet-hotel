@@ -1,7 +1,11 @@
 // GameSimulation — FONTE DA VERDADE do jogo (TDD §5, §47, §95, §113).
 // Nenhuma dependência de Phaser. update(dt) é chamado em steps fixos (0.2s) pelo caller.
-// O FSM dos gatos vive em CatRunner; validação de save vive em SaveGame —
+// O FSM dos gatos vive em CatRunner; validação de save vive em simulation/save —
 // esta classe orquestra: relógio → needs → ações → higiene → caretaker → fim de dia.
+//
+// Foundation v0.2: o hotel é um LAYOUT dinâmico de instâncias (Hotel + initialLayout);
+// buildRoom/demolishRoom (comandos de fundação, debug/testes) alteram o grid.
+// stateVersion incrementa a cada comando e tick — a UI usa como dirty-key.
 //
 // Nota de design: placeFurniture COMPRA E COLOCA em uma única etapa (GRD §23:
 // slot → item → place imediato), validando dinheiro, compatibilidade de slot e
@@ -13,25 +17,27 @@ import type {
   CatState,
   CheckoutResult,
   FurnitureInstance,
+  FutureReservation,
   GameSpeed,
   GuestOffer,
+  HotelLayoutState,
   MvpStats,
+  RecipeId,
   ReputationLevelInfo,
   Result,
-  RoomId,
-  RoomState,
-  SaveGameV1,
+  ResourceId,
+  RoomInstanceId,
+  RoomInstanceState,
   SimulationEvent,
   SimulationListener
 } from "../types/game";
 import { balance } from "../data/balance";
+import { bandHeight, hotelGeometry } from "../world/hotelGeometry";
 import { getFurnitureDefinition } from "../data/furniture";
 import { getPersonality } from "../data/personalities";
-import {
-  getRoomDefinition,
-  roomDefinitions,
-  roomUnlockLevelRequirement
-} from "../data/rooms";
+import { findRoomType, getRoomType, instanceUnlockRequirement, isProductionRoom, roomDisplayName } from "../data/roomTypes";
+import { getRecipe, recipes } from "../data/production";
+import { getRequestTemplate } from "../data/requests";
 import { CatRunner } from "./CatRunner";
 import {
   caretakerTaskDuration,
@@ -42,7 +48,6 @@ import {
   computePersonalityFit,
   computeRoomAttributes,
   computeRoomQualityScore,
-  createRoomState,
   getSlot
 } from "./Room";
 import {
@@ -55,17 +60,26 @@ import {
 } from "./Cat";
 import { GameClock } from "./GameClock";
 import { Hotel } from "./Hotel";
+import { createInitialLayout } from "./initialLayout";
 import { calculateRating, calculateRevenue, calculateReputationGain, reputationLevelFor } from "./Economy";
-import { generateCatSeed, generateGuestOffer } from "./GuestGenerator";
+import {
+  generateCatSeed,
+  generateFutureReservation,
+  generateGuestOffer
+} from "./GuestGenerator";
 import { dominantUnmetNeed, pickReview } from "./Reviews";
 import {
   copyCatState,
   copyCaretakerState,
+  copyFutureReservation,
+  copyHotelLayout,
   copyOffer,
-  copyRoomState,
-  maxIdSuffix,
-  validateSaveShape
-} from "./SaveGame";
+  maxIdSuffixOfSave,
+  validateInvariantsV3,
+  validateSaveV3
+} from "./save/SaveSchemaV3";
+import type { SaveGameV3 } from "./save/SaveSchemaV3";
+import { rebuildTransientCats } from "./save/TransientRebuild";
 import { clamp, int, type Rng } from "./rng";
 import type { ScoredAction } from "./CatDecision";
 
@@ -86,6 +100,17 @@ export class GameSimulation {
   private catRunner: CatRunner;
   private idSeq = 0;
 
+  // --- v0.3: produção, inventário e reservas futuras (GRD §22-23, §32, §38-39) ---
+  /** Recursos prontos para uso (§32: inventário mínimo — meal/linen). */
+  private _inventory: Record<ResourceId, number> = { meal: 0, linen: 0 };
+  /** Jobs cujo "production-ready" já foi emitido (runtime; recarregado no fromSave). */
+  private announcedJobIds = new Set<string>();
+  /** Hóspedes futuros — viram ofertas quando etaDay chega a "amanhã" (§39). */
+  private reservations: FutureReservation[] = [];
+
+  /** Sujo-por-tick: UI persiste/re-renderiza quando muda (Foundation v0.2). */
+  private _stateVersion = 0;
+
   // --- estatísticas para a conclusão do MVP (GRD §12) ------------------------
   private completedStays = 0;
   private receivedGuests = 0;
@@ -98,7 +123,7 @@ export class GameSimulation {
 
   private constructor(rng?: Rng) {
     this.rng = rng ?? Math.random;
-    this.hotel = new Hotel(roomDefinitions.map(createRoomState));
+    this.hotel = new Hotel(createInitialLayout());
     this.catRunner = this.buildCatRunner();
   }
 
@@ -124,6 +149,10 @@ export class GameSimulation {
     sim.placeStarterKitchen();
     // Dia 1: 2 ofertas fixas para o tutorial conseguir aceitar 1 (GRD §74).
     sim.refreshGuestOffers(2);
+    // v0.3 §39: uma reserva futura já no dia 2 — o planejamento começa cedo.
+    sim.reservations.push(
+      generateFutureReservation(sim.rng, sim.usedNames, `res-${++sim.idSeq}`, 2)
+    );
     return sim;
   }
 
@@ -133,7 +162,7 @@ export class GameSimulation {
    * desce até lá para comer (o jogador nunca fica sem opção, GRD §130).
    */
   private placeStarterKitchen(): void {
-    const service = this.hotel.getRoom("service-area");
+    const service = this.hotel.getRoom("service-area-a");
     if (!service) return;
     for (const slotId of ["floor-1", "floor-2"]) {
       service.furniture.push({
@@ -145,54 +174,84 @@ export class GameSimulation {
     }
   }
 
-  static fromSave(save: SaveGameV1): GameSimulation {
-    const data = validateSaveShape(save);
+  /**
+   * Reconstrói a simulação de um save V3 validado (§14: AÇÕES TRANSITÓRIAS NO
+   * LOAD). movement/interações só sobrevivem se os alvos ainda existirem e
+   * estiverem livres; caso contrário o gato re-decide (reset para idle).
+   */
+  static fromSave(input: SaveGameV3): GameSimulation {
+    const data = validateSaveV3(input);
+    const problems = validateInvariantsV3(data);
+    if (problems.length > 0) {
+      throw new Error(`Save inválido: ${problems[0]}`);
+    }
     const sim = new GameSimulation();
-    sim.clock.day = data.day;
-    sim.clock.normalizedDayTime = data.normalizedDayTime;
+    sim.clock.day = data.clock.day;
+    sim.clock.normalizedDayTime = data.clock.normalizedDayTime;
     sim._money = data.money;
     sim._reputation = data.reputation;
-    sim.hotel = new Hotel(data.rooms.map(copyRoomState));
+    sim.hotel = new Hotel(copyHotelLayout(data.hotelLayout));
     sim.catRunner = sim.buildCatRunner();
-    sim.catList = data.cats.map(copyCatState);
     sim.offers = data.guestQueue.map(copyOffer);
     sim.caretakerState = copyCaretakerState(data.caretaker);
-    sim.completedStays = data.completedStays;
-    sim.receivedGuests = data.receivedGuests;
-    sim.ratingSum = data.ratingSum;
-    sim.ratingCount = data.ratingCount;
-    sim.mostSatisfiedCat = data.mostSatisfiedCat ? { ...data.mostSatisfiedCat } : null;
-    sim.furnitureUsage = { ...data.furnitureUsage };
-    sim.mvpCompleted = data.mvpCompleted;
+    sim.completedStays = data.statistics.completedStays;
+    sim.receivedGuests = data.statistics.receivedGuests;
+    sim.ratingSum = data.statistics.ratingSum;
+    sim.ratingCount = data.statistics.ratingCount;
+    sim.mostSatisfiedCat = data.statistics.mostSatisfiedCat
+      ? { ...data.statistics.mostSatisfiedCat }
+      : null;
+    sim.furnitureUsage = { ...data.statistics.furnitureUsage };
+    sim.mvpCompleted = data.statistics.mvpCompleted;
+    sim._inventory = { ...data.inventory };
+    sim.reservations = data.futureReservations.map(copyFutureReservation);
+    // Jobs já prontos no load entram como anunciados — sem reemitir o evento.
+    for (const room of sim.hotel.rooms) {
+      for (const job of room.production) {
+        if (job.progressGameSeconds >= job.durationGameSeconds) {
+          sim.announcedJobIds.add(job.id);
+        }
+      }
+    }
     // P0-2: semeia o contador de ids a partir do save — sem isso, ids novos
     // colidem com os existentes (reservas trocadas, checkout do gato errado).
-    sim.idSeq = maxIdSuffix(data);
+    sim.idSeq = maxIdSuffixOfSave(data);
+
+    // §14: a semântica de load transitório vive no módulo de save (seam
+    // canônico — ver CONTEXT.md); aqui só orquestra.
+    sim.catList = data.cats.map(copyCatState);
+    rebuildTransientCats(sim.catList, sim.hotel);
     for (const cat of sim.catList) {
       sim.usedNames.add(cat.name);
       sim.catRunner.resetDecisionTimer(cat.id);
     }
     for (const offer of sim.offers) sim.usedNames.add(offer.cat.name);
+    for (const reservation of sim.reservations) sim.usedNames.add(reservation.seed.name);
     return sim;
   }
 
-  toSave(): SaveGameV1 {
+  toSave(): SaveGameV3 {
     return {
-      version: 1,
-      day: this.clock.day,
-      normalizedDayTime: this.clock.normalizedDayTime,
+      version: 3,
+      savedAt: Date.now(),
+      clock: { day: this.clock.day, normalizedDayTime: this.clock.normalizedDayTime },
       money: this._money,
       reputation: this._reputation,
-      rooms: this.hotel.rooms.map(copyRoomState),
+      hotelLayout: this.hotel.layoutSnapshot(),
       cats: this.catList.map(copyCatState),
       guestQueue: this.offers.map(copyOffer),
       caretaker: copyCaretakerState(this.caretakerState),
-      completedStays: this.completedStays,
-      receivedGuests: this.receivedGuests,
-      ratingSum: this.ratingSum,
-      ratingCount: this.ratingCount,
-      mostSatisfiedCat: this.mostSatisfiedCat ? { ...this.mostSatisfiedCat } : null,
-      furnitureUsage: { ...this.furnitureUsage },
-      mvpCompleted: this.mvpCompleted
+      statistics: {
+        completedStays: this.completedStays,
+        receivedGuests: this.receivedGuests,
+        ratingSum: this.ratingSum,
+        ratingCount: this.ratingCount,
+        mostSatisfiedCat: this.mostSatisfiedCat ? { ...this.mostSatisfiedCat } : null,
+        furnitureUsage: { ...this.furnitureUsage },
+        mvpCompleted: this.mvpCompleted
+      },
+      inventory: { ...this._inventory },
+      futureReservations: this.reservations.map(copyFutureReservation)
     };
   }
 
@@ -205,6 +264,7 @@ export class GameSimulation {
     if (this.clock.speed === 0 || dt <= 0) return;
     const sdt = dt * this.clock.speed;
     const daysElapsed = this.clock.advance(sdt);
+    this.markDirty();
 
     for (const cat of this.catList) {
       updateNeeds(cat, sdt, getPersonality(cat.personalityId));
@@ -216,14 +276,37 @@ export class GameSimulation {
       this.catRunner.update(cat, sdt);
     }
     this.updateHygiene(sdt);
+    this.updateProduction(sdt);
     this.updateCaretaker(sdt);
     for (let i = 0; i < daysElapsed; i++) {
       this.processEndOfDay();
     }
   }
 
+  /**
+   * v0.3 §27-28: produção avança em TEMPO-DE-JOGO (sdt já carrega a velocidade;
+   * pause zera e para tudo). Ao ficar pronto, o evento dispara UMA vez por job.
+   */
+  private updateProduction(sdt: number): void {
+    for (const room of this.hotel.rooms) {
+      for (const job of room.production) {
+        if (job.progressGameSeconds >= job.durationGameSeconds) continue;
+        job.progressGameSeconds = Math.min(
+          job.durationGameSeconds,
+          job.progressGameSeconds + sdt
+        );
+        if (job.progressGameSeconds >= job.durationGameSeconds && !this.announcedJobIds.has(job.id)) {
+          this.announcedJobIds.add(job.id);
+          this.emit({ type: "production-ready", roomId: room.id, jobId: job.id });
+        }
+      }
+    }
+  }
+
   private updateDerivedState(cat: CatState, dt: number): void {
-    const room = this.hotel.getRoom(cat.roomId);
+    // Efeitos ambientais usam a sala FÍSICA (currentRoomId) — nunca o destino
+    // de uma viagem em andamento (invariante do movimento).
+    const room = this.hotel.getRoom(cat.currentRoomId);
     if (!room) return;
     const personality = getPersonality(cat.personalityId);
     const attrs = computeRoomAttributes(room);
@@ -239,10 +322,11 @@ export class GameSimulation {
   private updateHygiene(dt: number): void {
     for (const room of this.hotel.rooms) {
       if (!room.unlocked) continue;
-      const kind = getRoomDefinition(room.id).kind;
+      const kind = getRoomType(room.typeId).kind;
+      // "Em uso": ocupante (privativo) ou qualquer gato presente (áreas).
       const inUse =
         room.occupantCatId !== null ||
-        (kind !== "private" && this.catList.some(c => c.roomId === room.id));
+        (kind !== "private" && this.catList.some(c => c.currentRoomId === room.id));
       const rate = inUse
         ? balance.hygieneDrainPerSecondWhenInUse
         : balance.hygieneDrainPerSecondIdle;
@@ -272,7 +356,7 @@ export class GameSimulation {
 
   private applyCaretakerTask(task: CaretakerTask): void {
     if (task.kind === "refill-food") {
-      const found = this.findInstance(task.furnitureInstanceId);
+      const found = this.hotel.findFurniture(task.furnitureInstanceId);
       if (found) found.instance.foodCharge = balance.bowlFoodCharge;
     } else {
       const room = this.hotel.getRoom(task.roomId);
@@ -292,8 +376,35 @@ export class GameSimulation {
     for (const cat of departing) this.checkoutCat(cat);
 
     this.refreshGuestOffers();
+    this.convertArrivingReservations();
     this.emit({ type: "day-ended", day: this.clock.day });
     this.checkMvpCompletion();
+  }
+
+  /**
+   * v0.3 §39: reserva cujo etaDay virou "amanhã" vira oferta real (o pedido
+   * vem junto); depois recarrega a lista até balance.reservations.perMorning.
+   */
+  private convertArrivingReservations(): void {
+    const arriving = this.reservations.filter(r => r.etaDay <= this.clock.day + 1);
+    for (const reservation of arriving) {
+      this.offers.push({
+        id: `offer-${++this.idSeq}`,
+        cat: reservation.seed,
+        stayDays: reservation.stayDays,
+        basePaymentPerDay: reservation.basePaymentPerDay,
+        request: reservation.request
+      });
+      this.emit({ type: "guest-offers-refreshed", offers: [...this.offers] });
+    }
+    this.reservations = this.reservations.filter(r => r.etaDay > this.clock.day + 1);
+    const { min, max } = balance.reservations.perMorning;
+    const target = min + Math.floor(this.rng() * (max - min + 1));
+    while (this.reservations.length < target) {
+      this.reservations.push(
+        generateFutureReservation(this.rng, this.usedNames, `res-${++this.idSeq}`, this.clock.day + 2)
+      );
+    }
   }
 
   private checkoutCat(cat: CatState): void {
@@ -327,10 +438,11 @@ export class GameSimulation {
     };
     this.checkoutLog.push(result);
 
-    // Remove o gato e libera o quarto.
+    // Remove o gato e libera o quarto (a sala ocupada é a casa — invariante do
+    // check-in; o guard cobre o caso patológico de dessincronia).
     this.hotel.releaseAllForCat(cat.id);
-    const room = this.hotel.rooms.find(r => r.occupantCatId === cat.id);
-    if (room) room.occupantCatId = null;
+    const room = this.roomOfCat(cat.id);
+    if (room && room.occupantCatId === cat.id) room.occupantCatId = null;
     this.catList = this.catList.filter(c => c.id !== cat.id);
     this.catRunner.forget(cat.id);
 
@@ -351,7 +463,7 @@ export class GameSimulation {
   private checkMvpCompletion(): void {
     if (this.mvpCompleted) return;
     const unlockedPrivateRooms = this.hotel.rooms.filter(
-      r => r.unlocked && getRoomDefinition(r.id).kind === "private"
+      r => r.unlocked && getRoomType(r.typeId).kind === "private"
     ).length;
     if (
       this._reputation >= balance.reputationLevel3 &&
@@ -400,15 +512,15 @@ export class GameSimulation {
     return this._reputation;
   }
 
-  get cats(): CatState[] {
+  get cats(): readonly CatState[] {
     return this.catList;
   }
 
-  get rooms(): RoomState[] {
+  get rooms(): readonly RoomInstanceState[] {
     return this.hotel.rooms;
   }
 
-  get guestQueue(): GuestOffer[] {
+  get guestQueue(): readonly GuestOffer[] {
     return this.offers;
   }
 
@@ -428,6 +540,34 @@ export class GameSimulation {
     return this.checkoutLog;
   }
 
+  /** Incrementa a cada comando e a cada tick de update (dirty-key da UI). */
+  get stateVersion(): number {
+    return this._stateVersion;
+  }
+
+  /**
+   * §16 — dirty flag de persistência: qualquer mudança persistível de estado
+   * marca aqui (comandos que não emitem evento + cada tick da simulação — o
+   * tick mantém fome/relógio/estresse cobertos pelo autosave com debounce).
+   */
+  private markDirty(): void {
+    this._stateVersion += 1;
+  }
+
+  /**
+   * Layout do hotel para views/UI (somente leitura — a raia mutável fica
+   * dentro da simulação; testes ajustam limites via debugSetLayoutBounds).
+   */
+  get hotelLayout(): Readonly<HotelLayoutState> {
+    return this.hotel.layoutState;
+  }
+
+  /** DEBUG/ferramentas: ajusta os limites do layout (andares/colunas desbloqueados). */
+  debugSetLayoutBounds(floors: number, columns: number): void {
+    this.hotel.setLayoutBounds(Math.max(1, floors), Math.max(1, columns));
+    this.markDirty();
+  }
+
   reputationLevel(): 1 | 2 | 3 {
     return reputationLevelFor(this._reputation);
   }
@@ -439,12 +579,50 @@ export class GameSimulation {
     return { level, reputation: this._reputation, nextLevelAt };
   }
 
-  getRoom(id: RoomId): RoomState | undefined {
+  getRoom(id: RoomInstanceId): RoomInstanceState | undefined {
     return this.hotel.getRoom(id);
+  }
+
+  /** Móvel por id em qualquer sala (read-model para views/UI). */
+  findFurniture(
+    instanceId: string
+  ): { room: RoomInstanceState; instance: FurnitureInstance } | null {
+    return this.hotel.findFurniture(instanceId);
   }
 
   getCat(id: string): CatState | undefined {
     return this.catList.find(c => c.id === id);
+  }
+
+  // --- read-model de ocupação (seam canônico — ver CONTEXT.md) ----------------
+
+  /**
+   * Sala que hospeda o gato, pelo contrato (homeRoomId, GRD §5) — NÃO pelo scan
+   * de occupantCatId: gatos de stress têm casa na área comum sem serem
+   * "ocupantes" de quarto privativo.
+   */
+  roomOfCat(catId: string): RoomInstanceState | null {
+    const cat = this.getCat(catId);
+    return cat ? this.hotel.getRoom(cat.homeRoomId) ?? null : null;
+  }
+
+  /** Quantidade de quartos privativos ocupados por hóspedes. */
+  occupiedCount(): number {
+    return this.hotel.rooms.filter(r => r.occupantCatId !== null).length;
+  }
+
+  /** Nome de exibição do gato (id como fallback). */
+  catName(catId: string): string {
+    return this.getCat(catId)?.name ?? catId;
+  }
+
+  /** Nome de exibição da instância ("Quarto 2", "Área Comum"…). */
+  roomName(instanceId: RoomInstanceId): string {
+    const room = this.hotel.getRoom(instanceId);
+    if (!room) return instanceId;
+    const type = findRoomType(room.typeId);
+    if (!type) return instanceId;
+    return roomDisplayName(type, room, this.hotel.rooms);
   }
 
   /** Reembolso de um móvel pela definição (fração em balance.furnitureRefundRate). */
@@ -454,10 +632,15 @@ export class GameSimulation {
   }
 
   /** Quartos privativos desbloqueados e sem ocupante (read-model para a UI). */
-  freePrivateRooms(): RoomId[] {
+  freePrivateRooms(): RoomInstanceId[] {
     return this.hotel.rooms
-      .filter(r => r.unlocked && r.occupantCatId === null && getRoomDefinition(r.id).kind === "private")
+      .filter(r => r.unlocked && r.occupantCatId === null && getRoomType(r.typeId).kind === "private")
       .map(r => r.id);
+  }
+
+  /** Primeira sala comum viva — refúgio de carga/stress sem depender do id inicial. */
+  private firstCommonRoomId(): RoomInstanceId | null {
+    return this.hotel.rooms.find(r => getRoomType(r.typeId).kind === "common")?.id ?? null;
   }
 
   subscribe(listener: SimulationListener): () => void {
@@ -468,6 +651,7 @@ export class GameSimulation {
   }
 
   private emit(event: SimulationEvent): void {
+    this.markDirty();
     for (const listener of [...this.listeners]) listener(event);
   }
 
@@ -487,14 +671,15 @@ export class GameSimulation {
   // Comandos (TDD §46-48, §98): Result em vez de exceptions
   // ===========================================================================
 
-  acceptGuest(offerId: string, roomId: RoomId): Result {
+  acceptGuest(offerId: string, roomId: RoomInstanceId): Result {
     const offer = this.offers.find(o => o.id === offerId);
     if (!offer) return { ok: false, reason: "offer-not-found" };
-    if (getRoomDefinition(roomId).kind !== "private") {
-      return { ok: false, reason: "not-a-private-room" };
-    }
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
+    // Privacidade é propriedade do TIPO (kind), não da instância.
+    if (getRoomType(room.typeId).kind !== "private") {
+      return { ok: false, reason: "not-a-private-room" };
+    }
     if (!room.unlocked) return { ok: false, reason: "room-locked" };
     if (room.occupantCatId !== null) return { ok: false, reason: "room-occupied" };
     const occupiedRooms = this.hotel.rooms.filter(r => r.occupantCatId !== null).length;
@@ -506,7 +691,8 @@ export class GameSimulation {
       roomId,
       stayDays: offer.stayDays,
       basePaymentPerDay: offer.basePaymentPerDay,
-      rng: this.rng
+      rng: this.rng,
+      request: offer.request
     });
     room.occupantCatId = cat.id;
     this.catList.push(cat);
@@ -522,16 +708,17 @@ export class GameSimulation {
     const offer = this.offers.find(o => o.id === offerId);
     if (!offer) return { ok: false, reason: "offer-not-found" };
     this.offers = this.offers.filter(o => o.id !== offerId);
+    this.markDirty();
     return { ok: true };
   }
 
   /** Compra e coloca o móvel em uma única etapa (GRD §23). Devolução: removeFurniture. */
-  placeFurniture(roomId: RoomId, slotId: string, furnitureId: string): Result {
+  placeFurniture(roomId: RoomInstanceId, slotId: string, furnitureId: string): Result {
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
     if (!room.unlocked) return { ok: false, reason: "room-locked" };
-    const def = getRoomDefinition(roomId);
-    const slot = getSlot(def, slotId);
+    const type = getRoomType(room.typeId);
+    const slot = getSlot(type, slotId);
     if (!slot) return { ok: false, reason: "slot-not-found" };
     const furniture = getFurnitureDefinition(furnitureId);
     if (!furniture) return { ok: false, reason: "unknown-furniture" };
@@ -559,7 +746,7 @@ export class GameSimulation {
   }
 
   /** Remove o móvel e devolve balance.furnitureRefundRate do valor. */
-  removeFurniture(roomId: RoomId, instanceId: string): Result {
+  removeFurniture(roomId: RoomInstanceId, instanceId: string): Result {
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
     const instance = room.furniture.find(f => f.id === instanceId);
@@ -575,19 +762,20 @@ export class GameSimulation {
     return { ok: true };
   }
 
-  unlockRoom(roomId: RoomId): Result {
+  unlockRoom(roomId: RoomInstanceId): Result {
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
     if (room.unlocked) return { ok: false, reason: "already-unlocked" };
-    const def = getRoomDefinition(roomId);
-    if (def.unlockedByDefault) return { ok: false, reason: "no-unlock-needed" };
-    const requiredLevel = roomUnlockLevelRequirement[roomId] ?? 1;
-    if (this.reputationLevel() < requiredLevel) {
+    const type = getRoomType(room.typeId);
+    const requirement = instanceUnlockRequirement(type, room);
+    // Sem requisito nenhum (tipo nem instância), a sala já nasce aberta.
+    if (!requirement) return { ok: false, reason: "no-unlock-needed" };
+    if (this.reputationLevel() < requirement.reputationLevel) {
       return { ok: false, reason: "reputation-too-low" };
     }
-    if (this._money < def.unlockCost) return { ok: false, reason: "not-enough-money" };
+    if (this._money < requirement.cost) return { ok: false, reason: "not-enough-money" };
 
-    this.addMoney(-def.unlockCost);
+    this.addMoney(-requirement.cost);
     room.unlocked = true;
     this.emit({ type: "room-unlocked", roomId });
     this.checkMvpCompletion();
@@ -603,14 +791,24 @@ export class GameSimulation {
     return { ok: true };
   }
 
-  /** Recarga manual de tigela; custa balance.refillCost (o caretaker é grátis). */
-  refillFood(roomId: RoomId, instanceId: string): Result {
+  /**
+   * Recarga manual de tigela (§34-35 v0.3): com Meal no inventário, consome 1
+   * e custa $0 — produção é UPGRADE, nunca pré-requisito. Sem Meal, custa
+   * balance.refillCost como sempre.
+   */
+  refillFood(roomId: RoomInstanceId, instanceId: string): Result {
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
     const instance = room.furniture.find(f => f.id === instanceId);
     if (!instance) return { ok: false, reason: "furniture-not-found" };
     const def = getFurnitureDefinition(instance.definitionId);
     if (def?.category !== "food") return { ok: false, reason: "not-food" };
+    if (this._inventory.meal > 0) {
+      this._inventory.meal -= 1;
+      instance.foodCharge = balance.bowlFoodCharge;
+      this.markDirty();
+      return { ok: true };
+    }
     if (this._money < balance.refillCost) return { ok: false, reason: "not-enough-money" };
 
     this.addMoney(-balance.refillCost);
@@ -619,15 +817,291 @@ export class GameSimulation {
   }
 
   /** Limpeza manual, imediata e gratuita (o custo é o tempo do jogador). */
-  cleanRoom(roomId: RoomId): Result {
+  cleanRoom(roomId: RoomInstanceId): Result {
     const room = this.hotel.getRoom(roomId);
     if (!room) return { ok: false, reason: "room-not-found" };
     room.hygiene = 100;
+    this.markDirty();
     return { ok: true };
+  }
+
+  // ===========================================================================
+  // v0.3 — construir/demolir/expandir/upgrade (GRD §10-16, §41)
+  // ===========================================================================
+
+  /**
+   * Constrói uma nova instância no grid (valida tipo, andar, colunas, altura
+   * da banda, colisão e dinheiro). Ids de instância usam inst-N.
+   */
+  buildRoom(typeId: string, floor: number, column: number): Result {
+    return this.buildRoomAt(typeId, floor, column, true);
+  }
+
+  /** Wrapper de debug: constrói sem cobrar (testes/ferramentas). */
+  debugBuildRoom(typeId: string, floor: number, column: number): Result {
+    return this.buildRoomAt(typeId, floor, column, false);
+  }
+
+  /** Núcleo compartilhado da construção — a regra de placement vive AQUI. */
+  private buildRoomAt(typeId: string, floor: number, column: number, charge: boolean): Result {
+    const type = findRoomType(typeId);
+    if (!type) return { ok: false, reason: "type-not-found" };
+    if (floor < 0 || floor >= this.hotel.floorsUnlocked) {
+      return { ok: false, reason: "floor-locked" };
+    }
+    if (
+      column < 0 ||
+      column * hotelGeometry.cellWidth + type.footprint.width >
+        this.hotel.columnsUnlocked * hotelGeometry.cellWidth
+    ) {
+      return { ok: false, reason: "placement-invalid" };
+    }
+    // Footprint mais ALTO que a banda do andar não cabe (ex.: área 400 no andar
+    // superior de 260) — salas são alinhadas por baixo na banda.
+    if (type.footprint.height > bandHeight(floor)) {
+      return { ok: false, reason: "placement-invalid" };
+    }
+    if (this.hotel.placementCollides(typeId, { floor, column })) {
+      return { ok: false, reason: "placement-collision" };
+    }
+    if (charge) {
+      // Reputação mínima do tipo (construir == desbloquear). Debug pula.
+      const requirement = type.unlockRequirement;
+      if (requirement && this.reputationLevel() < requirement.reputationLevel) {
+        return { ok: false, reason: "reputation-too-low" };
+      }
+      if (this._money < type.buildCost) return { ok: false, reason: "not-enough-money" };
+      this.addMoney(-type.buildCost);
+    }
+
+    const instance: RoomInstanceState = {
+      id: `inst-${++this.idSeq}`,
+      typeId,
+      unlocked: true,
+      placement: { floor, column },
+      level: 1,
+      hygiene: 100,
+      occupantCatId: null,
+      furniture: [],
+      production: []
+    };
+    this.hotel.addRoom(instance);
+    this.emit({ type: "room-built", roomId: instance.id });
+    return { ok: true };
+  }
+
+  /**
+   * Expande o hotel para o próximo andar (§12): dinheiro + reputação — nunca
+   * materiais. Teto do vertical slice: balance.construction.maxFloors.
+   */
+  expandFloor(): Result {
+    const next = this.hotel.floorsUnlocked; // índice do andar a desbloquear
+    if (next >= balance.construction.maxFloors) return { ok: false, reason: "floor-max" };
+    if (this.reputationLevel() < balance.construction.floorRepLevel[next as 2 | 3]) {
+      return { ok: false, reason: "reputation-too-low" };
+    }
+    const cost = balance.construction.floorCost[next as 2 | 3];
+    if (this._money < cost) return { ok: false, reason: "not-enough-money" };
+
+    this.addMoney(-cost);
+    this.hotel.setLayoutBounds(next + 1, this.hotel.columnsUnlocked);
+    this.emit({ type: "floor-expanded", floors: next + 1 });
+    this.markDirty();
+    return { ok: true };
+  }
+
+  /** Upgrade de sala produtiva (§29, §41): fila cresce 2→3→4 slots. */
+  upgradeRoom(roomId: RoomInstanceId): Result {
+    const room = this.hotel.getRoom(roomId);
+    if (!room) return { ok: false, reason: "room-not-found" };
+    if (!isProductionRoom(getRoomType(room.typeId))) {
+      return { ok: false, reason: "not-productive" };
+    }
+    const nextLevel = (room.level + 1) as 2 | 3;
+    if (room.level >= 3) return { ok: false, reason: "upgrade-max" };
+    if (this.reputationLevel() < balance.production.upgradeRepLevel[nextLevel]) {
+      return { ok: false, reason: "reputation-too-low" };
+    }
+    const cost = balance.production.upgradeCostByLevel[nextLevel];
+    if (this._money < cost) return { ok: false, reason: "not-enough-money" };
+
+    this.addMoney(-cost);
+    room.level = nextLevel;
+    this.emit({ type: "room-upgraded", roomId, level: nextLevel });
+    return { ok: true };
+  }
+
+  /**
+   * Demole uma instância (§15): recusa sala ocupada, que abriga gato, ou com
+   * produção na fila. Reembolsa parte do custo de construção.
+   */
+  demolishRoom(instanceId: string): Result {
+    const room = this.hotel.getRoom(instanceId);
+    if (!room) return { ok: false, reason: "room-not-found" };
+    if (room.occupantCatId !== null) return { ok: false, reason: "room-occupied" };
+    if (this.catList.some(c => c.homeRoomId === instanceId || c.currentRoomId === instanceId)) {
+      return { ok: false, reason: "room-occupied" };
+    }
+    if (room.production.length > 0) return { ok: false, reason: "production-active" };
+    const type = getRoomType(room.typeId);
+    this.teardownRoom(room);
+    this.addMoney(Math.round(type.buildCost * balance.construction.demolitionRefundRate));
+    return { ok: true };
+  }
+
+  /** Wrapper de debug: demole sem checagens, sem reembolso, realoando gatos. */
+  debugDemolishRoom(instanceId: string): Result {
+    const room = this.hotel.getRoom(instanceId);
+    if (!room) return { ok: false, reason: "room-not-found" };
+    this.teardownRoom(room);
+    return { ok: true };
+  }
+
+  /** Desmonta a sala: libera móveis/cancela ações, realoja gatos e remove. */
+  private teardownRoom(room: RoomInstanceState): void {
+    this.releaseRoomContents(room);
+    // Gatos ainda ligados à sala são realojados para uma sala que sobreviva
+    // (outra sala comum → qualquer sala restante; nunca depende do id inicial).
+    const refuge =
+      this.hotel.rooms.find(r => r.id !== room.id && getRoomType(r.typeId).kind === "common")
+        ?.id ?? this.hotel.rooms.find(r => r.id !== room.id)?.id ?? room.id;
+    for (const cat of this.catList) {
+      if (
+        cat.movement &&
+        (cat.movement.toRoomId === room.id || cat.movement.fromRoomId === room.id)
+      ) {
+        this.catRunner.cancelAction(cat);
+      }
+      if (cat.homeRoomId === room.id) cat.homeRoomId = refuge;
+      if (cat.currentRoomId === room.id) cat.currentRoomId = refuge;
+    }
+    this.hotel.removeRoom(room.id);
+    this.emit({ type: "room-demolished", roomId: room.id });
+  }
+
+  /** Libera reservas dos móveis da sala e cancela ações dos gatos mirando-os. */
+  private releaseRoomContents(room: RoomInstanceState): void {
+    for (const furniture of room.furniture) {
+      this.hotel.release(furniture.id);
+      for (const cat of this.catList) {
+        if (cat.actionTargetId === furniture.id) this.catRunner.cancelAction(cat);
+      }
+    }
+  }
+
+  // ===========================================================================
+  // v0.3 — produção e inventário (GRD §26-33)
+  // ===========================================================================
+
+  get inventory(): Readonly<Record<ResourceId, number>> {
+    return this._inventory;
+  }
+
+  /** Enfileira uma receita numa sala produtiva (§29: fila por nível). */
+  startProduction(roomId: RoomInstanceId, recipeId: RecipeId): Result {
+    const room = this.hotel.getRoom(roomId);
+    if (!room) return { ok: false, reason: "room-not-found" };
+    if (!room.unlocked) return { ok: false, reason: "room-locked" };
+    const recipe = recipeId in recipes ? getRecipe(recipeId) : null;
+    if (!recipe) return { ok: false, reason: "unknown-recipe" };
+    if (room.typeId !== recipe.roomTypeId) return { ok: false, reason: "not-productive" };
+    const slots = balance.production.queueSlotsByLevel[room.level as 1 | 2 | 3];
+    if (room.production.length >= slots) return { ok: false, reason: "queue-full" };
+    // §33 soft cap: produção que excederia o armazenamento não começa.
+    if (this._inventory[recipe.output] >= balance.production.storageCapPerResource) {
+      return { ok: false, reason: "storage-full" };
+    }
+    const job = {
+      id: `job-${++this.idSeq}`,
+      recipeId,
+      durationGameSeconds: recipe.durationGameSeconds,
+      progressGameSeconds: 0
+    };
+    room.production.push(job);
+    this.emit({ type: "production-started", roomId, job });
+    return { ok: true };
+  }
+
+  /**
+   * Coleta os jobs prontos da sala (§30): cada job vira +1 no inventário,
+   * respeitando o cap — o que não couber fica READY (nunca destruir, §33).
+   */
+  collectProduction(roomId: RoomInstanceId): Result {
+    const room = this.hotel.getRoom(roomId);
+    if (!room) return { ok: false, reason: "room-not-found" };
+    const ready = room.production.filter(j => j.progressGameSeconds >= j.durationGameSeconds);
+    if (ready.length === 0) return { ok: false, reason: "not-productive" };
+    const collected: Partial<Record<ResourceId, number>> = {};
+    let anyCollected = false;
+    for (const job of ready) {
+      const output = getRecipe(job.recipeId).output;
+      if (this._inventory[output] >= balance.production.storageCapPerResource) continue;
+      this._inventory[output] += 1;
+      collected[output] = (collected[output] ?? 0) + 1;
+      room.production = room.production.filter(j => j.id !== job.id);
+      this.announcedJobIds.delete(job.id);
+      anyCollected = true;
+    }
+    if (!anyCollected) return { ok: false, reason: "storage-full" };
+    for (const [resourceId, amount] of Object.entries(collected)) {
+      this.emit({
+        type: "production-collected",
+        roomId,
+        resourceId: resourceId as ResourceId,
+        amount
+      });
+    }
+    this.markDirty();
+    return { ok: true };
+  }
+
+  // ===========================================================================
+  // v0.3 — reservas futuras e pedidos (GRD §36-40)
+  // ===========================================================================
+
+  get futureReservations(): readonly FutureReservation[] {
+    return this.reservations;
+  }
+
+  /**
+   * Atende o pedido do gato (§36-37): consome o recurso OU checa a mobília da
+   * sala, paga bônus. Pedido já atendido/inexistente falha sem punição.
+   */
+  fulfillRequest(catId: string): Result {
+    const cat = this.getCat(catId);
+    if (!cat) return { ok: false, reason: "no-request" };
+    if (!cat.request) return { ok: false, reason: "no-request" };
+    if (cat.request.fulfilled) return { ok: false, reason: "request-fulfilled" };
+    const template = getRequestTemplate(cat.request.templateId);
+
+    if (template.resource) {
+      if (this._inventory[template.resource] < template.resourceAmount) {
+        return { ok: false, reason: "request-missing-resource" };
+      }
+      this._inventory[template.resource] -= template.resourceAmount;
+    } else if (template.furnitureCategory) {
+      const home = this.roomOfCat(catId);
+      const has = home?.furniture.some(
+        f => getFurnitureDefinition(f.definitionId)?.category === template.furnitureCategory
+      );
+      if (!has) return { ok: false, reason: "request-missing-furniture" };
+    }
+
+    cat.request.fulfilled = true;
+    this.addMoney(template.bonusMoney);
+    this.addReputation(template.bonusRep);
+    this.emit({ type: "request-fulfilled", catId, templateId: template.id });
+    return { ok: true };
+  }
+
+  /** Nível de armazenamento de um recurso (0..1) — a UI avisa perto do cap. */
+  storageRatio(resource: ResourceId): number {
+    return this._inventory[resource] / balance.production.storageCapPerResource;
   }
 
   setSpeed(speed: GameSpeed): void {
     this.clock.speed = speed;
+    this.markDirty();
   }
 
   // ===========================================================================
@@ -651,6 +1125,7 @@ export class GameSimulation {
   /** Salta o relógio para um instante do dia (t 0–1) — depuração de luzes/ambiência. */
   debugSetDayTime(t: number): void {
     this.clock.normalizedDayTime = clamp(t, 0, 1);
+    this.markDirty();
   }
 
   debugSpawnGuest(): void {
@@ -662,6 +1137,55 @@ export class GameSimulation {
     const cat = this.getCat(catId);
     if (!cat) return;
     cat[need] = clamp(value, 0, 100);
+    this.markDirty();
+  }
+
+  /** v0.3 §64: adiciona recurso ao inventário (debug). */
+  debugAddResource(resource: ResourceId, amount = 1): void {
+    this._inventory[resource] = Math.min(
+      balance.production.storageCapPerResource,
+      this._inventory[resource] + amount
+    );
+    this.markDirty();
+  }
+
+  /** v0.3 §64: enche o inventário até o cap (debug). */
+  debugFillInventory(): void {
+    this._inventory.meal = balance.production.storageCapPerResource;
+    this._inventory.linen = balance.production.storageCapPerResource;
+    this.markDirty();
+  }
+
+  /** v0.3 §64: conclui os jobs em execução da sala (SEM coletar). */
+  debugFinishProduction(roomId?: RoomInstanceId): void {
+    for (const room of this.hotel.rooms) {
+      if (roomId && room.id !== roomId) continue;
+      for (const job of room.production) {
+        job.progressGameSeconds = job.durationGameSeconds;
+        if (!this.announcedJobIds.has(job.id)) {
+          this.announcedJobIds.add(job.id);
+          this.emit({ type: "production-ready", roomId: room.id, jobId: job.id });
+        }
+      }
+    }
+    this.markDirty();
+  }
+
+  /** v0.3 §64: expande andar de graça (debug). */
+  debugExpandFloor(): void {
+    const next = Math.min(balance.construction.maxFloors, this.hotel.floorsUnlocked + 1);
+    if (next === this.hotel.floorsUnlocked) return;
+    this.hotel.setLayoutBounds(next, this.hotel.columnsUnlocked);
+    this.emit({ type: "floor-expanded", floors: next });
+    this.markDirty();
+  }
+
+  /** v0.3 §64: semeia uma reserva futura (debug). */
+  debugSpawnReservation(): void {
+    this.reservations.push(
+      generateFutureReservation(this.rng, this.usedNames, `res-${++this.idSeq}`, this.clock.day + 1)
+    );
+    this.markDirty();
   }
 
   debugUnlockAllRooms(): void {
@@ -676,11 +1200,13 @@ export class GameSimulation {
 
   /** Stress test (GRD §114): cria N gatos vivendo na área comum. */
   debugStressTestSpawn(nCats: number): void {
+    const spawnRoomId = this.firstCommonRoomId();
+    if (!spawnRoomId) return;
     for (let i = 0; i < nCats; i++) {
       const cat = createCatState({
         id: `cat-${++this.idSeq}`,
         seed: generateCatSeed(this.rng, this.usedNames),
-        roomId: "common-area",
+        roomId: spawnRoomId,
         stayDays: 9999,
         basePaymentPerDay: 0,
         rng: this.rng
@@ -688,6 +1214,7 @@ export class GameSimulation {
       this.catList.push(cat);
       this.catRunner.resetDecisionTimer(cat.id);
     }
+    this.markDirty();
   }
 
   /** Scores de ação do gato para o DebugPanel (TDD §75); não consome o rng da sim. */
@@ -696,12 +1223,5 @@ export class GameSimulation {
     if (!cat) return [];
     return this.catRunner.actionScores(cat);
   }
-
-  private findInstance(instanceId: string): { room: RoomState; instance: FurnitureInstance } | null {
-    for (const room of this.hotel.rooms) {
-      const instance = room.furniture.find(f => f.id === instanceId);
-      if (instance) return { room, instance };
-    }
-    return null;
-  }
 }
+

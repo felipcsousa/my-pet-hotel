@@ -10,7 +10,7 @@ import {
 } from "../src/simulation/Cat";
 import { getPersonality } from "../src/data/personalities";
 import { balance } from "../src/data/balance";
-import type { CatState, PersonalityId, RoomId } from "../src/types/game";
+import type { CatState, PersonalityId } from "../src/types/game";
 
 // RNG fixo: todas as chamadas retornam 0.5 (determinístico).
 const rng = () => 0.5;
@@ -146,6 +146,8 @@ describe("Cat — criação", () => {
     expect(cat.usedFurnitureIds).toEqual([]);
     expect(cat.stress).toBe(0);
     expect(cat.stayDaysRemaining).toBe(2);
-    expect(cat.roomId satisfies RoomId).toBe("room-1");
+    expect(cat.homeRoomId).toBe("room-1");
+    expect(cat.currentRoomId).toBe("room-1");
+    expect(cat.movement).toBeNull();
   });
 });

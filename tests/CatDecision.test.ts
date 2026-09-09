@@ -18,7 +18,9 @@ function makeCat(personalityId: PersonalityId, overrides: Partial<CatState> = {}
     fun: 100,
     stress: 0,
     satisfaction: 70,
-    roomId: "room-1",
+    homeRoomId: "room-1",
+    currentRoomId: "room-1",
+    movement: null,
     currentAction: "idle",
     actionPhase: "deciding",
     actionTargetId: null,
@@ -28,7 +30,8 @@ function makeCat(personalityId: PersonalityId, overrides: Partial<CatState> = {}
     stayDaysRemaining: 2,
     stayDaysTotal: 2,
     basePaymentPerDay: 100,
-    usedFurnitureIds: []
+    usedFurnitureIds: [],
+    request: null
   };
   return Object.assign(base, overrides);
 }

@@ -1,12 +1,13 @@
 // Estado e cálculos de sala (TDD §30-33, GRD §17).
-// Definition é estática (data/rooms.ts); RoomState é o estado salvável.
+// O TIPO (data/roomTypes.ts) é estático; RoomInstanceState é o estado salvável.
+// Posições aqui são LOCAIS (x 0..footprint.width) — mundo via hotelGeometry.
 
 import type {
   FurnitureDefinition,
   FurnitureSlot,
   PersonalityId,
-  RoomDefinition,
-  RoomState
+  RoomInstanceState,
+  RoomTypeDefinition
 } from "../types/game";
 import { getFurnitureDefinition } from "../data/furniture";
 import { balance } from "../data/balance";
@@ -19,17 +20,7 @@ export interface RoomAttributes {
   calm: number;
 }
 
-export function createRoomState(def: RoomDefinition): RoomState {
-  return {
-    id: def.id,
-    unlocked: def.unlockedByDefault,
-    occupantCatId: null,
-    furniture: [],
-    hygiene: 100
-  };
-}
-
-export function computeRoomAttributes(room: RoomState): RoomAttributes {
+export function computeRoomAttributes(room: RoomInstanceState): RoomAttributes {
   const attrs: RoomAttributes = { comfort: 0, fun: 0, calm: 0 };
   for (const instance of room.furniture) {
     const def: FurnitureDefinition | undefined = getFurnitureDefinition(instance.definitionId);
@@ -57,25 +48,19 @@ export function computePersonalityFit(personalityId: PersonalityId, attrs: RoomA
   return clamp((weighted / balance.personalityFitNormalization) * 100, 0, 100);
 }
 
-export function roomCenter(def: RoomDefinition): { x: number; y: number } {
-  return {
-    x: def.bounds.x + def.bounds.width / 2,
-    y: def.bounds.y + def.bounds.height / 2
-  };
-}
-
-export function getSlot(def: RoomDefinition, slotId: string): FurnitureSlot | undefined {
-  return def.furnitureSlots.find(s => s.id === slotId);
+/** Slot por id no TIPO da sala (coords locais). */
+export function getSlot(type: RoomTypeDefinition, slotId: string): FurnitureSlot | undefined {
+  return type.furnitureSlots.find(s => s.id === slotId);
 }
 
 /**
- * Ponto de interação de um slot: no piso é a própria posição; em slot de parede
- * o gato fica no chão, em frente ao objeto.
+ * Ponto de interação de um slot em coordenadas LOCAIS: no piso é a própria
+ * posição; em slot de parede o gato fica no chão, em frente ao objeto.
  */
-export function getSlotInteractionPoint(
-  def: RoomDefinition,
+export function slotInteractionPointLocal(
+  type: RoomTypeDefinition,
   slot: FurnitureSlot
 ): { x: number; y: number } {
-  const floorY = def.bounds.y + def.bounds.height - 40;
+  const floorY = type.footprint.height - 40;
   return { x: slot.x, y: slot.type === "wall" ? floorY : slot.y };
 }

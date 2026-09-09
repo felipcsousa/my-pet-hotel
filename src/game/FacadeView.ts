@@ -1,10 +1,10 @@
-// FacadeView — a FACHADA do hotel: transforma as duas fileiras de salas em um
+// FacadeView — a FACHADA do hotel: transforma as fileiras de salas em um
 // prédio de dois andares. Telhado de telhas com letreiro, chaminé com fumaça,
 // lajes entre andares, pilares laterais e rodapé. Tudo Graphics/texto (sem
 // dependência do pipeline de arte). Desenhada FORA dos bounds das salas.
+// Foundation v0.2: geometria vem de world/hotelGeometry (slabMidY + pousos).
 
 import Phaser from "phaser";
-import { roomDefinitions } from "../data/rooms";
 import { ensureFallbackTexture, FX_KEYS } from "./textures";
 
 // paleta da fachada (madeira + telha terracota, coerente com o HUD)
@@ -18,15 +18,25 @@ const CREAM = 0xfdf6e7;
 
 const SMOKE_TICK_MS = 1200;
 
+export interface FacadeInputs {
+  x: number;
+  width: number;
+  roofY: number;
+  baseY: number;
+  /** Centro da fresta/laje entre os dois andares (slabMidY do geometry). */
+  midY: number;
+  /** X de cada passagem na laje (alinhado à diagonal da escada da instância). */
+  passthroughXs: number[];
+}
+
 export class FacadeView extends Phaser.GameObjects.Container {
   private readonly smokeOrigin: { x: number; y: number };
   private smokeTimer: Phaser.Time.TimerEvent;
 
-  constructor(scene: Phaser.Scene, building: { x: number; width: number; roofY: number; baseY: number }) {
+  constructor(scene: Phaser.Scene, inputs: FacadeInputs) {
     super(scene, 0, 0);
 
-    const { x, width, roofY, baseY } = building;
-    const midY = 330 - 20; // centro da fresta entre os andares (laje do 1º pavimento)
+    const { x, width, roofY, baseY, midY } = inputs;
 
     // --- laje entre andares + pilares laterais + rodapé (estrutura do prédio)
     const frame = scene.add.graphics();
@@ -39,13 +49,10 @@ export class FacadeView extends Phaser.GameObjects.Container {
     frame.lineStyle(1.5, 0xa98d68, 0.6);
     frame.lineBetween(x + 8, midY, x + width - 8, midY);
 
-    // passagens na laje sob cada quarto: alinhadas com a DIAGONAL da escada do
-    // quarto (stairwayFor: topo em cx-30, pouso em cx+120 — a descida cruza a
-    // laje em x≈cx-9). O gato que troca de andar atravessa esta "porta".
-    for (const room of roomDefinitions) {
-      if (room.kind !== "private") continue;
-      const cx = room.bounds.x + room.bounds.width / 2;
-      const px = cx - 15;
+    // passagens na laje sob cada quarto: alinhadas com a DIAGONAL da escada da
+    // instância (topo em w/2−30, pouso em w/2+120). O gato que troca de andar
+    // atravessa esta "porta" — os X prontos vêm do GameScene via geometria.
+    for (const px of inputs.passthroughXs) {
       frame.fillStyle(0x4a3728, 0.92);
       frame.fillRoundedRect(px - 38, midY - 13, 76, 26, 6);
       frame.lineStyle(3, WOOD_LIGHT, 1);

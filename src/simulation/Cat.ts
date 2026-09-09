@@ -6,7 +6,7 @@ import type {
   CatState,
   InteractionEffect,
   PersonalityDefinition,
-  RoomId
+  RoomInstanceId
 } from "../types/game";
 import { balance } from "../data/balance";
 import { clamp, range, type Rng } from "./rng";
@@ -14,10 +14,13 @@ import { clamp, range, type Rng } from "./rng";
 export interface CreateCatParams {
   id: string;
   seed: CatSeed;
-  roomId: RoomId;
+  /** Quarto de hospedagem: vira homeRoomId E currentRoomId (gato começa em casa). */
+  roomId: RoomInstanceId;
   stayDays: number;
   basePaymentPerDay: number;
   rng: Rng;
+  /** Pedido opcional que vem da oferta/reserva (v0.3). */
+  request?: CatState["request"];
 }
 
 export function createCatState(params: CreateCatParams): CatState {
@@ -32,7 +35,9 @@ export function createCatState(params: CreateCatParams): CatState {
     fun: range(rng, 55, 85),
     stress: 0,
     satisfaction: balance.satisfactionStart,
-    roomId,
+    homeRoomId: roomId,
+    currentRoomId: roomId,
+    movement: null,
     currentAction: "idle",
     actionPhase: "deciding",
     actionTargetId: null,
@@ -42,7 +47,8 @@ export function createCatState(params: CreateCatParams): CatState {
     stayDaysRemaining: stayDays,
     stayDaysTotal: stayDays,
     basePaymentPerDay,
-    usedFurnitureIds: []
+    usedFurnitureIds: [],
+    request: params.request ?? null
   };
 }
 

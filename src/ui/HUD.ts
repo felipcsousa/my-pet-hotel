@@ -3,10 +3,12 @@
 // mudo/debug. Cartõezinhos de papel com ícones (acabamento Kamaeru).
 // Atualiza ~8×/s via refresh().
 
-import type { GameSimulation } from "../simulation/GameSimulation";
 import { audio } from "../audio/AudioService";
 import type { GameSpeed } from "../types/game";
-import { el, button } from "./dom";
+import type { GameSimulation } from "../simulation/GameSimulation";
+import { isProductionRoom, getRoomType } from "../data/roomTypes";
+import { balance } from "../data/balance";
+import { el, button, Keyed, signature } from "./dom";
 import { icons } from "./icons";
 import { dayClock, strings } from "./strings";
 
@@ -23,6 +25,14 @@ export class HUD {
   private muteButton!: HTMLButtonElement;
   private muteIconEl!: HTMLSpanElement;
   private dayClockIcon!: HTMLSpanElement;
+  private mealChipEl!: HTMLDivElement;
+  private mealValueEl!: HTMLDivElement;
+  private linenChipEl!: HTMLDivElement;
+  private linenValueEl!: HTMLDivElement;
+  /** HUD tem inventário? (hotel tem sala produtiva) — v0.3 §32. */
+  private hasProduction = false;
+  /** §24: dirty-key dos valores exibidos — igual ⇒ nenhum write no DOM. */
+  private key = new Keyed();
 
   constructor(sim: GameSimulation, onDebugToggle: () => void) {
     this.sim = sim;
@@ -60,6 +70,16 @@ export class HUD {
     repColumn.appendChild(repBar);
     repChip.appendChild(repColumn);
     root.appendChild(repChip);
+
+    // Inventário (v0.3 §32): aparece quando há sala produtiva.
+    this.mealChipEl = this.buildInventoryChip(strings.v03.inventoryMeals);
+    this.mealValueEl = this.mealChipEl.querySelector(".hud-chip-value")!;
+    this.linenChipEl = this.buildInventoryChip(strings.v03.inventoryLinens);
+    this.linenValueEl = this.linenChipEl.querySelector(".hud-chip-value")!;
+    this.mealChipEl.hidden = true;
+    this.linenChipEl.hidden = true;
+    root.appendChild(this.mealChipEl);
+    root.appendChild(this.linenChipEl);
 
     // Dia + relógio + progresso do dia
     const dayChip = el("div", "hud-chip hud-day");
@@ -109,6 +129,15 @@ export class HUD {
     this.refresh();
   }
 
+  private buildInventoryChip(label: string): HTMLDivElement {
+    const chip = el("div", "hud-chip hud-inventory");
+    chip.setAttribute("aria-label", label);
+    chip.appendChild(iconSpan(icons.sparkle));
+    const value = el("div", "hud-chip-value", "0");
+    chip.appendChild(value);
+    return chip;
+  }
+
   private buildSpeedControl(): HTMLElement {
     const group = el("div", "speed-control");
     group.setAttribute("role", "group");
@@ -137,21 +166,63 @@ export class HUD {
     return group;
   }
 
-  /** Chamado ~8×/s pelo tick de UI e após eventos. Atualiza sem reconstruir DOM. */
+  /** Chamado ~8×/s pelo tick de UI e após eventos. Atualiza sem reconstruir DOM.
+      §24: só escreve quando dinheiro/reputação/dia/relógio/velocidade mudaram —
+      pausado ou ocioso, o tick custa uma comparação de string. */
   refresh(): void {
-    // número puro: a moeda é o ícone (padrão Kamaeru — ícone + valor)
-    this.moneyEl.textContent = String(Math.round(this.sim.money));
-
+    const money = Math.round(this.sim.money);
     const info = this.sim.reputationInfo();
+    const dayTime = this.sim.normalizedDayTime;
+    // O relógio cobre a resolução do TEXTO (minuto) e a fração quantizada cobre
+    // a barra de progresso (1% do dia — o transition de width suaviza o passo).
+    const meals = this.sim.inventory.meal;
+    const linens = this.sim.inventory.linen;
+    if (!this.hasProduction) {
+      this.hasProduction = this.sim.rooms.some(r => isProductionRoom(getRoomType(r.typeId)));
+      if (this.hasProduction) this.key.reset(); // chips acabaram de nascer
+    }
+    const warn = balance.production.storageWarnRatio * balance.production.storageCapPerResource;
+    if (
+      !this.key.changed(
+        signature(
+          money,
+          info.level,
+          info.reputation,
+          info.nextLevelAt,
+          this.sim.day,
+          dayClock(dayTime),
+          Math.round(dayTime * 100),
+          this.sim.speed,
+          this.hasProduction ? meals : -1,
+          this.hasProduction ? linens : -1
+        )
+      )
+    ) {
+      return;
+    }
+
+    // Inventário (§32-33): escondido até existir produção; âmbar perto do cap.
+    if (this.hasProduction) {
+      this.mealChipEl.hidden = false;
+      this.linenChipEl.hidden = false;
+      this.mealValueEl.textContent = String(meals);
+      this.linenValueEl.textContent = String(linens);
+      this.mealChipEl.classList.toggle("hud-inventory-warn", meals >= warn);
+      this.linenChipEl.classList.toggle("hud-inventory-warn", linens >= warn);
+    }
+
+    // número puro: a moeda é o ícone (padrão Kamaeru — ícone + valor)
+    this.moneyEl.textContent = String(money);
+
     this.repTextEl.textContent = strings.hud.repLevel(info.level, info.reputation, info.nextLevelAt);
     const repTarget = info.nextLevelAt ?? Math.max(1, info.reputation);
     this.repFillEl.style.width = `${Math.min(100, (info.reputation / repTarget) * 100)}%`;
 
-    this.dayTextEl.textContent = strings.hud.dayClock(this.sim.day, dayClock(this.sim.normalizedDayTime));
-    this.dayFillEl.style.width = `${Math.min(100, Math.max(0, this.sim.normalizedDayTime * 100))}%`;
+    this.dayTextEl.textContent = strings.hud.dayClock(this.sim.day, dayClock(dayTime));
+    this.dayFillEl.style.width = `${Math.min(100, Math.max(0, dayTime * 100))}%`;
 
     // manhã/tarde = sol; noite = relógio (troca só quando cruza o limiar)
-    const night = this.sim.normalizedDayTime >= 0.7;
+    const night = dayTime >= 0.7;
     if (this.dayClockIcon.dataset.kind !== (night ? "night" : "day")) {
       this.dayClockIcon.dataset.kind = night ? "night" : "day";
       this.dayClockIcon.innerHTML = night ? icons.clock : icons.sun;

@@ -1,6 +1,10 @@
-// Cat Hotel — contratos centrais do MVP.
+// Cat Hotel — contratos centrais do MVP (Foundation v0.2).
 // Este arquivo é o contrato entre simulation, views (Phaser) e UI (DOM).
 // Regras: simulation é a fonte da verdade; views nunca guardam estado de jogo.
+//
+// Modelo de hotel: TIPOS de sala (data/roomTypes.ts) definem footprint, slots e
+// nav points em coordenadas LOCAIS; INSTÂNCIAS (RoomInstanceState) colocam os
+// tipos no grid andar×coluna. A geometria mundo↔local vive em world/hotelGeometry.ts.
 
 // ---------------------------------------------------------------------------
 // Identificadores
@@ -50,13 +54,12 @@ export type FurnitureCategory =
   | "scratcher"
   | "decor";
 
-export type RoomId =
-  | "room-1"
-  | "room-2"
-  | "room-3"
-  | "room-4"
-  | "common-area"
-  | "service-area";
+/** Tipo de sala ("private-room", "common-area", "service-area" — data/roomTypes.ts). */
+export type RoomTypeId = string;
+/** Instância concreta de sala no layout ("private-room-a", "inst-7", …). */
+export type RoomInstanceId = string;
+/** Nó estável de rota de navegação (ver Route). */
+export type RouteNodeId = string;
 
 export type GameSpeed = 0 | 1 | 2;
 
@@ -98,18 +101,27 @@ export interface CatState {
   /** 0–100, começa ~70, converge lentamente para um alvo ponderado. */
   satisfaction: number;
 
-  roomId: RoomId;
+  /** Quarto de hospedagem do gato (imutável durante a estadia). */
+  homeRoomId: RoomInstanceId;
+  /**
+   * Sala FÍSICA onde o gato está. Só muda quando uma viagem TERMINA (invariante
+   * do movimento): efeitos ambientais (stress/higiene/satisfação) usam sempre
+   * esta sala — nunca o destino de uma viagem em andamento.
+   */
+  currentRoomId: RoomInstanceId;
+  /** Viagem em andamento (null = parado na sala currentRoomId). */
+  movement: CatMovementState | null;
 
   currentAction: CatActionType;
   actionPhase: CatActionPhase;
   actionTargetId: string | null;
   /**
-   * Nav point alvo da ação atual (id de navigationPoints em data/rooms.ts):
-   * wander → idle-1/idle-2 do quarto atual, visita → common-exit,
+   * Nav point alvo da ação atual (id de navigationPoints em data/roomTypes.ts):
+   * wander → idle-1/idle-2 do quarto atual, visita → door da área comum,
    * retorno para casa → door. Null quando o alvo é um móvel (use actionTargetId).
    */
   navPointId: string | null;
-  /** Segundos restantes da interação atual (fase interacting). */
+  /** Segundos restantes da interação/viagem atual. */
   actionTimeRemaining: number;
   /** Última ação concluída — usada para o cooldown de repetição. */
   lastAction: CatActionType | null;
@@ -122,6 +134,56 @@ export interface CatState {
   basePaymentPerDay: number;
   /** Índice de "novidade" dos objetos já usados (curious). */
   usedFurnitureIds: string[];
+  /** Pedido opcional do hóspede (GRD v0.3 §36-37) — bônus, nunca exigência. */
+  request: CatRequest | null;
+}
+
+// ---------------------------------------------------------------------------
+// Produção, recursos e pedidos (v0.3)
+// ---------------------------------------------------------------------------
+
+export type RecipeId = "meal" | "linen";
+export type ResourceId = "meal" | "linen";
+export type RequestTemplateId = "fresh-bedding" | "room-service" | "cozy-hideout";
+
+/**
+ * Job de produção (GRD v0.3 §28): progresso em SEGUNDOS-DE-JOGO, serializável —
+ * nunca um timer real. Avança apenas em update(); pause/velocidade valem aqui.
+ */
+export interface ProductionJob {
+  id: string;
+  recipeId: RecipeId;
+  durationGameSeconds: number;
+  progressGameSeconds: number;
+}
+
+/** Pedido opcional anexado a um hóspede/oferta/reserva. */
+export interface CatRequest {
+  templateId: RequestTemplateId;
+  fulfilled: boolean;
+}
+
+/** Hóspede futuro visível no painel de Reservas (GRD v0.3 §38-39). */
+export interface FutureReservation {
+  id: string;
+  seed: CatSeed;
+  stayDays: number;
+  basePaymentPerDay: number;
+  request: CatRequest | null;
+  /** Dia em que a reserva vira oferta ("amanhã" = clock.day + 1). */
+  etaDay: number;
+}
+
+/** Deslocamento entre salas (salvável): a view consome route para animar. */
+export interface CatMovementState {
+  fromRoomId: RoomInstanceId;
+  toRoomId: RoomInstanceId;
+  /** Nós estáveis da rota (ver Route) — resolvíveis para pontos do mundo. */
+  route: RouteNodeId[];
+  /** 0..1 — fração concluída da viagem (recomputada de actionTimeRemaining). */
+  progress: number;
+  /** Duração total da rota em segundos-sim (para recomputar no load). */
+  durationSeconds: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +217,7 @@ export interface FurnitureDefinition {
   appeal?: number;
 }
 
+/** Slot de mobília — coordenadas LOCAIS da sala (x 0..footprint.width). */
 export interface FurnitureSlot {
   id: string;
   x: number;
@@ -173,35 +236,98 @@ export interface FurnitureInstance {
 }
 
 // ---------------------------------------------------------------------------
-// Salas
+// Tipos e instâncias de sala
 // ---------------------------------------------------------------------------
 
 export interface NavigationPoint {
   id: string;
+  /** Coordenadas LOCAIS da sala. */
   x: number;
   y: number;
 }
 
-export interface RoomDefinition {
-  id: RoomId;
-  label: string;
-  kind: "private" | "common" | "service";
-  unlockedByDefault: boolean;
-  unlockCost: number;
-  /** Slots de mobília (posições em coordenadas do mundo). */
-  furnitureSlots: FurnitureSlot[];
-  navigationPoints: NavigationPoint[];
-  /** Área retangular da sala no mundo (dollhouse lateral). */
-  bounds: { x: number; y: number; width: number; height: number };
+/** Requisito para desbloquear/construir um tipo (ou instância, via override). */
+export interface UnlockRequirement {
+  reputationLevel: number;
+  cost: number;
 }
 
-export interface RoomState {
-  id: RoomId;
+/**
+ * Definição ESTÁTICA de um tipo de sala (data/roomTypes.ts). Slots e nav points
+ * ficam em coordenadas locais; a posição no mundo vem do placement da instância
+ * via world/hotelGeometry.ts.
+ */
+export interface RoomTypeDefinition {
+  id: RoomTypeId;
+  /** "Quarto Privativo", "Área Comum", "Área de Serviço". */
+  name: string;
+  kind: "private" | "common" | "service";
+  /** Tamanho no mundo (px). 190px = 1 coluna; alturas = banda do andar. */
+  footprint: { width: number; height: number };
+  /** private: 1; common/service: 8. */
+  capacity: number;
+  /** Slots de mobília em coordenadas LOCAIS. */
+  furnitureSlots: FurnitureSlot[];
+  /** Nav points em coordenadas LOCAIS. */
+  navigationPoints: NavigationPoint[];
+  /** Custo de construção (buildRoom). */
+  buildCost: number;
+  /** Requisito padrão de desbloqueio (instâncias podem sobrepor via unlock). */
+  unlockRequirement?: UnlockRequirement;
+  /** Conector vertical (quartos privativos): topo da escada em x local + corrida. */
+  stair?: { topLocalX: number; run: number };
+}
+
+/** Sala concreta no layout — o estado salvável. */
+export interface RoomInstanceState {
+  id: RoomInstanceId;
+  typeId: RoomTypeId;
   unlocked: boolean;
-  occupantCatId: string | null;
-  furniture: FurnitureInstance[];
+  /** Override por instância (room-4 custa 900/L3 no layout atual); cai para type.unlockRequirement. */
+  unlock?: UnlockRequirement;
+  placement: { floor: number; column: number };
+  /** Nível da sala (1 — expansão futura). */
+  level: number;
   /** 0–100; cai com uso; baixa higiene gera stress. */
   hygiene: number;
+  occupantCatId: string | null;
+  furniture: FurnitureInstance[];
+  /** Fila de produção (salas produtivas — kitchen/laundry); vazia nas demais. */
+  production: ProductionJob[];
+}
+
+/** Layout do hotel inteiro — grid de andares×colunas com instâncias. */
+export interface HotelLayoutState {
+  rooms: RoomInstanceState[];
+  /** Andares jogáveis (2 no Foundation). */
+  floorsUnlocked: number;
+  /** Largura jogável em colunas de 190px (8 no Foundation). */
+  columnsUnlocked: number;
+}
+
+// ---------------------------------------------------------------------------
+// Navegação e rotas (puro, sem Phaser)
+// ---------------------------------------------------------------------------
+
+/** Ponto no mundo (px). */
+export interface RoutePoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Rota planejada pela navegação (simulation/Navigation.ts).
+ * nodes[i] ↔ points[i]: ids estáveis que a view resolve de volta para o mundo
+ * (mesma geometria) — "room:<instância>:<navPoint>", "stair:<instância>:top|bottom",
+ * "walk:<andar>:<x>" (pouso na linha de caminhada).
+ */
+export interface Route {
+  nodes: RouteNodeId[];
+  points: RoutePoint[];
+  /** Comprimento total (px). */
+  totalDistance: number;
+  /** Duração estimada em segundos-sim (1×). */
+  estimatedDuration: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +345,8 @@ export interface GuestOffer {
   cat: CatSeed;
   stayDays: number;
   basePaymentPerDay: number;
+  /** Pedido opcional que vem junto do hóspede (bônus no fulfill). */
+  request: CatRequest | null;
 }
 
 export interface CheckoutResult {
@@ -236,8 +364,8 @@ export interface CheckoutResult {
 // ---------------------------------------------------------------------------
 
 export type CaretakerTask =
-  | { kind: "refill-food"; roomId: RoomId; furnitureInstanceId: string }
-  | { kind: "clean-room"; roomId: RoomId };
+  | { kind: "refill-food"; roomId: RoomInstanceId; furnitureInstanceId: string }
+  | { kind: "clean-room"; roomId: RoomInstanceId };
 
 export interface CaretakerState {
   hired: boolean;
@@ -270,50 +398,50 @@ export type CommandReason =
   | "no-unlock-needed"
   | "reputation-too-low"
   | "already-hired"
-  | "not-food";
+  | "not-food"
+  | "type-not-found"
+  | "placement-invalid"
+  | "placement-collision"
+  | "floor-locked"
+  // v0.3 — produção, expansão e pedidos
+  | "queue-full"
+  | "storage-full"
+  | "unknown-recipe"
+  | "not-productive"
+  | "production-active"
+  | "floor-max"
+  | "upgrade-max"
+  | "no-request"
+  | "request-fulfilled"
+  | "request-missing-resource"
+  | "request-missing-furniture";
 
-export interface Result {
-  ok: boolean;
-  reason?: CommandReason;
-}
-
-// ---------------------------------------------------------------------------
-// Save (DTO — nunca serializar classes)
-// ---------------------------------------------------------------------------
-
-export interface SaveGameV1 {
-  version: 1;
-  day: number;
-  normalizedDayTime: number;
-  money: number;
-  reputation: number;
-  rooms: RoomState[];
-  cats: CatState[];
-  guestQueue: GuestOffer[];
-  caretaker: CaretakerState;
-  completedStays: number;
-  receivedGuests: number;
-  ratingSum: number;
-  ratingCount: number;
-  mostSatisfiedCat: { name: string; satisfaction: number } | null;
-  furnitureUsage: Record<string, number>;
-  mvpCompleted: boolean;
-}
+/** União discriminada: reason é OBRIGATÓRIO quando !ok. */
+export type Result = { ok: true } | { ok: false; reason: CommandReason };
 
 // ---------------------------------------------------------------------------
 // Eventos leves (callbacks simples; sem event bus sofisticado)
 // ---------------------------------------------------------------------------
 
 export type SimulationEvent =
-  | { type: "cat-checked-in"; catId: string; roomId: RoomId }
+  | { type: "cat-checked-in"; catId: string; roomId: RoomInstanceId }
   | { type: "cat-checked-out"; result: CheckoutResult }
   | { type: "money-changed"; money: number }
   | { type: "reputation-changed"; reputation: number }
   | { type: "day-ended"; day: number }
   | { type: "guest-offers-refreshed"; offers: GuestOffer[] }
-  | { type: "room-unlocked"; roomId: RoomId }
-  | { type: "furniture-placed"; roomId: RoomId; instance: FurnitureInstance }
-  | { type: "mvp-completed"; stats: MvpStats };
+  | { type: "room-unlocked"; roomId: RoomInstanceId }
+  | { type: "room-built"; roomId: RoomInstanceId }
+  | { type: "room-demolished"; roomId: RoomInstanceId }
+  | { type: "furniture-placed"; roomId: RoomInstanceId; instance: FurnitureInstance }
+  | { type: "mvp-completed"; stats: MvpStats }
+  // v0.3 — produção, expansão e pedidos
+  | { type: "production-started"; roomId: RoomInstanceId; job: ProductionJob }
+  | { type: "production-ready"; roomId: RoomInstanceId; jobId: string }
+  | { type: "production-collected"; roomId: RoomInstanceId; resourceId: ResourceId; amount: number }
+  | { type: "room-upgraded"; roomId: RoomInstanceId; level: number }
+  | { type: "floor-expanded"; floors: number }
+  | { type: "request-fulfilled"; catId: string; templateId: RequestTemplateId };
 
 export interface MvpStats {
   receivedGuests: number;
@@ -342,9 +470,11 @@ export interface ReputationLevelInfo {
  * typing nem probing — o contrato é opcional só no boot (try/catch do import). */
 export interface GameViewHandle {
   /** Sala selecionada na cena (null = nenhuma). */
-  setSelectedRoom(roomId: RoomId | null): void;
+  setSelectedRoom(roomId: RoomInstanceId | null): void;
   /** Liga/desliga o modo construção (exibição dos slots). */
   setBuildMode(build: boolean): void;
+  /** v0.3 §49: modo EXPAND — ghost de construção no mundo para o tipo (null sai). */
+  setPlacementMode(typeId: RoomTypeId | null): void;
   /** Encerra o Phaser.Game (removeCanvas também remove o <canvas>). */
   destroy(removeCanvas?: boolean): void;
 }

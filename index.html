@@ -2,7 +2,8 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <!-- §22: sem bloqueio de zoom; viewport-fit=cover habilita env(safe-area-inset-*) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Cat Hotel</title>
     <link
       rel="icon"
@@ -25,6 +26,14 @@
       <div id="hud"></div>
       <div id="game-container"></div>
       <div id="bottom-nav"></div>
+    </div>
+    <!-- §22: fallback de orientação — escondido por padrão, revelado SOMENTE por
+         CSS no media query de retrato estreito (base.css). Nenhum JS envolvido;
+         o GameApp apenas sincroniza os textos com strings.ts quando existe. -->
+    <div id="rotate-overlay">
+      <span class="rotate-phone" aria-hidden="true">📱</span>
+      <p class="rotate-title">Gire o dispositivo</p>
+      <p class="rotate-hint">O Cat Hotel rende mais na horizontal. Vire o celular e siga cuidando dos hóspedes.</p>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

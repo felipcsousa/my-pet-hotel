@@ -4,9 +4,8 @@
 // livre inline (privado, destravado, sem ocupante). Recusar é sem penalidade.
 
 import type { GameSimulation } from "../simulation/GameSimulation";
-import type { GuestOffer, RoomId } from "../types/game";
+import type { GuestOffer, RoomInstanceId } from "../types/game";
 import { getPersonality } from "../data/personalities";
-import { getRoomDefinition } from "../data/rooms";
 import { balance } from "../data/balance";
 import { audio } from "../audio/AudioService";
 import {
@@ -16,10 +15,13 @@ import {
   el,
   handleResult,
   iconSpan,
+  Keyed,
+  signature,
   type UiHooks
 } from "./dom";
 import { icons } from "./icons";
 import { money, reasonText, stars, strings } from "./strings";
+import { getRequestTemplate } from "../data/requests";
 import { Modal } from "./Modal";
 
 export class GuestPanel {
@@ -29,14 +31,15 @@ export class GuestPanel {
 
   private offersList!: HTMLElement;
   private offersEmpty!: HTMLElement;
+  private reservationSection!: HTMLElement;
   private checkoutSection!: HTMLElement;
   private checkoutList!: HTMLElement;
   private expandedOfferId: string | null = null;
 
-  /** Chaves para evitar reconstruir o DOM a cada tick (~8×/s). */
-  private offersKey = "";
-  private roomsKey = "";
-  private checkoutsKey = "";
+  /** §24: dirty-key de ofertas + quartos livres + expansão + checkouts — igual
+      ⇒ tick sem trabalho. As chaves internas de cada seção (que recriavam a
+      mesma assinatura 2× por tick) foram colapsadas neste gate único. */
+  private key = new Keyed();
 
   constructor(sim: GameSimulation, hooks: UiHooks) {
     this.sim = sim;
@@ -54,6 +57,11 @@ export class GuestPanel {
     this.offersEmpty.appendChild(el("p", "panel-empty", strings.guests.offersEmpty));
     this.modal.body.appendChild(this.offersEmpty);
 
+    // v0.3 §38-39: Reservas — hóspedes futuros (planejamento de produção).
+    this.reservationSection = el("section", "reservation-section");
+    this.reservationSection.appendChild(el("h3", "card-section-title", strings.v03.reservationsTitle));
+    this.modal.body.appendChild(this.reservationSection);
+
     this.offersList = el("div", "guest-offer-list");
     this.modal.body.appendChild(this.offersList);
 
@@ -67,27 +75,86 @@ export class GuestPanel {
 
   setVisible(visible: boolean): void {
     if (visible) {
-      this.offersKey = "";
-      this.roomsKey = "";
-      this.checkoutsKey = "";
-      this.modal.open({
-        title: strings.guests.title,
-        icon: icons.cat,
-        width: 580,
-        onClose: () => this.hooks.closeTab("guests")
-      });
-      this.modal.body.scrollTop = 0;
-      this.refresh();
+      this.key.reset();
+      this.modal.openPanel(
+        {
+          title: strings.guests.title,
+          icon: icons.cat,
+          width: 580,
+          onClose: () => this.hooks.closeTab("guests")
+        },
+        () => this.refresh()
+      );
     } else {
       this.modal.close();
     }
   }
 
+  /** Modal aberto? (§24 — painel invisível não faz trabalho de refresh.) */
+  isVisible(): boolean {
+    return this.modal.isOpen;
+  }
+
   refresh(): void {
     if (!this.modal.isOpen) return;
+    // §24: uma assinatura por tick (ofertas + quartos livres + expansão +
+    // checkouts). Igual à anterior? Nada no DOM precisa mudar.
+    const offers = this.sim.guestQueue;
+    const freeRooms = this.sim.freePrivateRooms();
+    const results = this.sim.latestCheckoutResults;
+    const reservations = this.sim.futureReservations;
+    if (
+      !this.key.changed(
+        signature(
+          offers.map(o => o.id).join(","),
+          freeRooms.join(","),
+          this.expandedOfferId,
+          offers.length,
+          results.map(r => `${r.catName}:${r.stars}:${r.revenue}`).join("|"),
+          reservations.map(r => `${r.id}:${r.seed.name}:${r.request?.fulfilled ?? ""}`).join("|")
+        )
+      )
+    ) {
+      return;
+    }
+    this.refreshReservations();
     this.refreshOffers();
     this.refreshCheckouts();
     this.modal.noteContentChanged();
+  }
+
+  // --- reservas futuras (§38-39) ------------------------------------------------------
+
+  private refreshReservations(): void {
+    clearChildren(this.reservationSection);
+    this.reservationSection.appendChild(el("h3", "card-section-title", strings.v03.reservationsTitle));
+    const reservations = this.sim.futureReservations;
+    if (reservations.length === 0) {
+      this.reservationSection.appendChild(el("p", "panel-empty", strings.v03.reservationsEmpty));
+      return;
+    }
+    for (const reservation of reservations) {
+      const card = el("article", "reservation-card");
+      const frame = el("div", "guest-avatar-frame");
+      frame.appendChild(catAvatar(reservation.seed.visualId));
+      card.appendChild(frame);
+      const info = el("div", "reservation-info");
+      info.appendChild(el("span", "reservation-name", reservation.seed.name));
+      info.appendChild(
+        el(
+          "span",
+          "chip chip-stay",
+          strings.v03.reservationArrives(reservation.etaDay, this.sim.day)
+        )
+      );
+      if (reservation.request) {
+        info.appendChild(
+          el("span", "reservation-request", `✦ ${getRequestTemplate(reservation.request.templateId).label}`)
+        );
+      }
+      card.appendChild(info);
+      this.reservationSection.appendChild(card);
+    }
   }
 
   // --- ofertas ---------------------------------------------------------------------
@@ -96,8 +163,6 @@ export class GuestPanel {
     const offers = this.sim.guestQueue;
     // Readmodel da simulação (a sim segue sendo a autoridade no accept).
     const freeRooms = this.sim.freePrivateRooms();
-    const offersKey = offers.map(o => o.id).join(",");
-    const roomsKey = freeRooms.join(",");
 
     this.modal.setSubtitle(strings.guests.queueSubtitle(offers.length));
     this.offersEmpty.hidden = offers.length > 0;
@@ -110,10 +175,6 @@ export class GuestPanel {
       this.expandedOfferId = null;
     }
 
-    if (offersKey === this.offersKey && roomsKey === this.roomsKey) return;
-    this.offersKey = offersKey;
-    this.roomsKey = roomsKey;
-
     clearChildren(this.offersList);
     for (const [index, offer] of offers.entries()) {
       const card = this.buildOfferCard(offer, freeRooms);
@@ -122,7 +183,7 @@ export class GuestPanel {
     }
   }
 
-  private buildOfferCard(offer: GuestOffer, freeRooms: RoomId[]): HTMLElement {
+  private buildOfferCard(offer: GuestOffer, freeRooms: RoomInstanceId[]): HTMLElement {
     const card = el("article", "guest-offer-card");
     const personality = getPersonality(offer.cat.personalityId);
     const total = offer.basePaymentPerDay * offer.stayDays;
@@ -163,8 +224,8 @@ export class GuestPanel {
     acceptBtn.addEventListener("click", () => {
       audio.playSfx("ui-click");
       this.expandedOfferId = this.expandedOfferId === offer.id ? null : offer.id;
-      this.offersKey = ""; // força rebuild para expandir/colapsar
-      this.refreshOffers();
+      this.key.reset(); // expansão mudou o conteúdo: força re-render (com scroll fade)
+      this.refresh();
     });
     const rejectBtn = button(strings.guests.reject, "btn btn-ghost");
     rejectBtn.title = strings.guests.rejectHint;
@@ -183,7 +244,7 @@ export class GuestPanel {
     return card;
   }
 
-  private buildRoomChooser(offer: GuestOffer, freeRooms: RoomId[]): HTMLElement {
+  private buildRoomChooser(offer: GuestOffer, freeRooms: RoomInstanceId[]): HTMLElement {
     const chooser = el("div", "room-chooser");
     chooser.appendChild(el("p", "room-chooser-title", strings.guests.chooseRoom));
 
@@ -192,7 +253,7 @@ export class GuestPanel {
       return chooser;
     }
     // Limite de hóspedes simultâneos (balance.maxConcurrentGuests).
-    const occupiedCount = this.sim.rooms.filter(r => r.occupantCatId !== null).length;
+    const occupiedCount = this.sim.occupiedCount();
     if (occupiedCount >= balance.maxConcurrentGuests) {
       chooser.appendChild(el("p", "room-chooser-empty", reasonText("hotel-full")));
       return chooser;
@@ -200,7 +261,7 @@ export class GuestPanel {
 
     const grid = el("div", "room-choice-grid");
     for (const room of freeRooms) {
-      const roomBtn = button(getRoomDefinition(room).label, "btn btn-secondary room-choice");
+      const roomBtn = button(this.sim.roomName(room), "btn btn-secondary room-choice");
       roomBtn.addEventListener("click", () => this.acceptInto(offer.id, room));
       grid.appendChild(roomBtn);
     }
@@ -208,7 +269,7 @@ export class GuestPanel {
     return chooser;
   }
 
-  private acceptInto(offerId: string, roomId: RoomId): void {
+  private acceptInto(offerId: string, roomId: RoomInstanceId): void {
     // checkin sfx + seleção acontecem via evento cat-checked-in no GameApp.
     handleResult(this.sim.acceptGuest(offerId, roomId), {
       onSuccess: () => {
@@ -221,10 +282,6 @@ export class GuestPanel {
 
   private refreshCheckouts(): void {
     const results = this.sim.latestCheckoutResults;
-    const key = results.map(r => `${r.catName}:${r.stars}:${r.revenue}`).join("|");
-    if (key === this.checkoutsKey) return;
-    this.checkoutsKey = key;
-
     clearChildren(this.checkoutList);
     this.checkoutSection.hidden = results.length === 0;
     if (results.length === 0) {

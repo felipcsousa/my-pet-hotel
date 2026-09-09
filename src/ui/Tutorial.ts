@@ -86,8 +86,8 @@ export class Tutorial {
 
   private day1Hints(): Hint[] {
     const guest = this.firstGuestCat();
-    const roomHasFood = guest ? this.roomHasCategory(guest.roomId, "food") : false;
-    const roomHasBed = guest ? this.roomHasCategory(guest.roomId, "bed") : false;
+    const roomHasFood = guest ? this.roomHasCategory(guest.homeRoomId, "food") : false;
+    const roomHasBed = guest ? this.roomHasCategory(guest.homeRoomId, "bed") : false;
     return [
       {
         id: "d1-accept",
@@ -124,7 +124,7 @@ export class Tutorial {
 
     // Gato tímido sem esconderijo (exemplo literal do GRD §75).
     const hasShyWithoutHideout = this.sim.cats.some(
-      c => c.personalityId === "shy" && !this.roomHasCategory(c.roomId, "hideout")
+      c => c.personalityId === "shy" && !this.roomHasCategory(c.homeRoomId, "hideout")
     );
     if (hasShyWithoutHideout) {
       hints.push({
@@ -132,7 +132,7 @@ export class Tutorial {
         text: strings.tutorial.shyCat,
         done: () =>
           !this.sim.cats.some(
-            c => c.personalityId === "shy" && !this.roomHasCategory(c.roomId, "hideout")
+            c => c.personalityId === "shy" && !this.roomHasCategory(c.homeRoomId, "hideout")
           )
       });
     }
@@ -150,15 +150,15 @@ export class Tutorial {
       });
     }
 
-    // Reputação nível 2: sala 3 e móveis novos.
+    // Reputação nível 2: 3º quarto e móveis novos.
     if (this.sim.reputationLevel() >= 2) {
-      const room3 = this.sim.getRoom("room-3");
-      if (room3 && !room3.unlocked && this.sim.money >= balance.startingMoney * 0.5) {
+      const thirdRoom = this.sim.getRoom("private-room-c");
+      if (thirdRoom && !thirdRoom.unlocked && this.sim.money >= balance.startingMoney * 0.5) {
         hints.push({
           id: "unlock-room-3",
           text: strings.tutorial.unlockRoom,
           done: () => {
-            const r = this.sim.getRoom("room-3");
+            const r = this.sim.getRoom("private-room-c");
             return !r || r.unlocked;
           }
         });
@@ -180,11 +180,11 @@ export class Tutorial {
   // --- helpers ------------------------------------------------------------------
 
   /** O primeiro gato hospedado (alvo do tutorial do dia 1). */
-  private firstGuestCat(): { roomId: string } | null {
+  private firstGuestCat(): { homeRoomId: string } | null {
     const cat = this.sim.cats[0];
     if (!cat) return null;
-    const home = this.sim.rooms.find(r => r.occupantCatId === cat.id);
-    return home ? { roomId: home.id } : null;
+    const home = this.sim.roomOfCat(cat.id);
+    return home ? { homeRoomId: home.id } : null;
   }
 
   private roomHasCategory(roomId: string, category: "food" | "bed" | "hideout"): boolean {

@@ -2,7 +2,7 @@
 // do evento mvp-completed + [Continuar jogando] / [Novo jogo]. Não existe Game Over.
 
 import type { MvpStats } from "../types/game";
-import { clear } from "../save/SaveGame";
+import { LocalStorageSaveRepository } from "../save/LocalStorageSaveRepository";
 import { button, el } from "./dom";
 import { strings } from "./strings";
 
@@ -49,7 +49,7 @@ export class EndScreen {
     const newGameBtn = button(strings.end.newGame, "btn btn-primary");
     newGameBtn.addEventListener("click", () => {
       if (window.confirm(strings.end.newGameConfirm)) {
-        clear();
+        new LocalStorageSaveRepository().clear();
         window.location.reload();
       }
     });

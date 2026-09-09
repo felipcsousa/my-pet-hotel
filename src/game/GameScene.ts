@@ -2,25 +2,44 @@
 // (passo fixo de balance.simulationStep, máx 5 por frame), câmera drag/zoom,
 // input de clique (gato / slot em modo build / sala) e overlay de hora do dia.
 // A view nunca decide gameplay: só espelha o estado (GRD §94-95).
+// Foundation v0.2: salas são INSTÂNCIAS (Map dinâmico — construir/demolir
+// cria/remove views, e fachada/escadas/limites de câmera acompanham o conjunto
+// via assinatura do room-set); rotas dos gatos vêm da simulação e são
+// resolvidas para o mundo com a MESMA geometria (world/hotelGeometry).
 
 import Phaser from "phaser";
 import type {
   CatState,
   FurnitureInstance,
-  RoomDefinition,
-  RoomId,
-  RoomState
+  FurnitureSlot,
+  RoomInstanceId,
+  RoomInstanceState,
+  RoomTypeDefinition,
+  RoomTypeId,
+  RoutePoint
 } from "../types/game";
 import { balance } from "../data/balance";
-import { getRoomDefinition, roomDefinitions } from "../data/rooms";
-import { getSlot, getSlotInteractionPoint, roomCenter } from "../simulation/Room";
+import { findRoomType, getRoomType } from "../data/roomTypes";
+import { getSlot } from "../simulation/Room";
+import { resolveRouteNode } from "../simulation/Navigation";
+import {
+  bandHeight,
+  hotelGeometry,
+  slabMidY,
+  stairwayForRoom,
+  worldBoundsForRoom,
+  worldBoundsForRooms,
+  worldPositionForLocalPoint
+} from "../world/hotelGeometry";
+import { getSlotInteractionWorld } from "./sceneGeometry";
 import type { GameViewContext } from "./createGame";
-import { CatView, type CatDestinationResolver } from "./CatView";
+import { CatView, type CatTravelPlan, type CatTravelResolver } from "./CatView";
 import { AmbientLife } from "./AmbientLife";
 import { FacadeView } from "./FacadeView";
 import { FurnitureView } from "./FurnitureView";
 import { RoomView } from "./RoomView";
-import { privateRoomIds, StairView } from "./StairView";
+import { stairwaysForRooms, StairView } from "./StairView";
+import { LayerRebuilder, ViewReconciler } from "./viewSync";
 import { FX_KEYS, ensureFallbackTexture } from "./textures";
 
 const MAX_SIM_STEPS_PER_FRAME = 5;
@@ -47,14 +66,64 @@ const LIGHTS_ON_START = 0.68;
 // Véu multiplicativo do lado de fora à noite (azul-entardecer profundo).
 const EXTERIOR_NIGHT_COLOR = 0x3e4a5a;
 
+/** Metadados de sincronização das views de sala — identidade (recria) + estado (espelha). */
+interface RoomMeta {
+  id: RoomInstanceId;
+  type: ReturnType<typeof getRoomType>;
+  placement: { floor: number; column: number };
+  name: string;
+  state: RoomInstanceState;
+  selected: boolean;
+}
+
+/** Metadados de sincronização das views de móvel. */
+interface FurnitureMeta {
+  room: RoomInstanceState;
+  instance: FurnitureInstance;
+  slot: FurnitureSlot;
+  world: { x: number; y: number };
+}
+
 export class GameScene extends Phaser.Scene {
   private readonly ctx: GameViewContext;
 
-  private roomViews = new Map<RoomId, RoomView>();
-  private furnitureViews = new Map<string, FurnitureView>();
-  private catViews = new Map<string, CatView>();
+  // reconciliação (game/viewSync.ts): a cena declara hooks, nunca diff à mão
+  private roomSync = new ViewReconciler<RoomInstanceId, RoomMeta, RoomView>({
+    identity: meta => `${meta.type.id}|${meta.name}|${meta.placement.floor},${meta.placement.column}`,
+    create: meta =>
+      new RoomView(
+        this,
+        { type: meta.type, placement: meta.placement, name: meta.name },
+        meta.id
+      ),
+    update: (view, meta) => view.sync(meta.state, this.buildMode, meta.selected),
+    destroy: view => view.destroy()
+  });
+  private furnitureSync = new ViewReconciler<string, FurnitureMeta, FurnitureView>({
+    identity: meta => meta.instance.slotId,
+    create: meta => {
+      const view = new FurnitureView(this, meta.world, meta.slot, meta.instance);
+      view.setDepth(meta.slot.type === "wall" ? 8 : meta.world.y - 1);
+      return view;
+    },
+    update: (view, meta) => view.updateFromInstance(meta.instance),
+    destroy: view => view.destroy()
+  });
+  private catSync = new ViewReconciler<string, CatState, CatView>({
+    identity: () => "cat",
+    create: state =>
+      new CatView(
+        this,
+        state,
+        this.catSpawnPoint(state),
+        this.resolveCatTravel,
+        () => this.ctx.simulation.speed
+      ),
+    update: (view, state) => view.updateFromState(state),
+    destroy: view => view.destroy()
+  });
 
-  private selectedRoomId: RoomId | null = null;
+  private selectedRoomId: RoomInstanceId | null = null;
   private selectedCatId: string | null = null;
   private buildMode = false;
   private simAccumulator = 0;
@@ -64,6 +133,34 @@ export class GameScene extends Phaser.Scene {
   private lightsK = -1;
   private lastClockMin = -1;
   private ambientLife: AmbientLife | null = null;
+  private placementTypeId: RoomTypeId | null = null;
+  private placementGhosts: Phaser.GameObjects.Graphics | null = null;
+  private placementCells: Array<{ floor: number; column: number; rect: Phaser.Geom.Rectangle }> = [];
+  private stairView: StairView | null = null;
+  private stairLayer = new LayerRebuilder(() => {
+    this.stairView?.destroy();
+    this.stairView = new StairView(this, stairwaysForRooms(this.ctx.simulation.rooms));
+  });
+  private facadeView: FacadeView | null = null;
+  private facadeLayer = new LayerRebuilder(isFirst => {
+    const bounds = this.computeWorldBounds();
+    this.facadeView?.destroy();
+    this.facadeView = new FacadeView(this, {
+      x: 8,
+      width: bounds.width,
+      roofY: bounds.y,
+      baseY: bounds.y + bounds.height,
+      midY: slabMidY(1),
+      passthroughXs: this.stairPassthroughXs()
+    });
+    if (isFirst) {
+      this.worldBounds = bounds;
+    } else {
+      this.growWorldBounds(bounds);
+    }
+  });
+  /** Retângulo CONHECIDO do hotel (só cresce — ver growWorldBounds). */
+  private worldBounds = { x: 0, y: 0, width: 0, height: 0 };
 
   // câmera / input
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -72,32 +169,49 @@ export class GameScene extends Phaser.Scene {
   private pinchDistance: number | null = null;
 
   /**
-   * Destino visual do gato — lookup PURO sobre o contrato da sim (a sim decide
-   * a intenção e preenche actionTargetId/navPointId; a view só traduz em pixels):
-   * - actionTargetId  → interaction point do slot do móvel, procurado em TODAS
-   *                     as salas (viagens entre salas: gato desce até a cozinha);
-   * - navPointId      → navigation point de mesmo id na sala atual do gato
-   *                     (wander "idle-*", visita/retorno "door").
+   * Plano de viagem do gato — resolução PURA do contrato da sim em pixels:
+   * - movement.route (ids estáveis) → pontos do mundo via resolveRouteNode
+   *   (mesma geometria da Navigation — a view NUNCA re-inventa o caminho);
+   * - o destino final vem do actionTargetId (móvel) ou navPointId (porta/ponto).
    */
-  private resolveCatDestination: CatDestinationResolver = (state: CatState) => {
+  private resolveCatTravel: CatTravelResolver = (state: CatState): CatTravelPlan | null => {
+    const destination = this.resolveCatDestination(state);
+    if (state.actionPhase !== "traveling" && state.actionPhase !== "interacting") return null;
+    if (!state.movement) {
+      // Sem movement (fallback/transição de save): destino direto.
+      return destination ? { via: [], destination } : null;
+    }
+    const layout = this.ctx.simulation.hotelLayout;
+    const via: RoutePoint[] = [];
+    for (const nodeId of state.movement.route) {
+      const point = resolveRouteNode(layout, nodeId);
+      if (point) via.push(point);
+    }
+    return destination ? { via, destination } : null;
+  };
+
+  /**
+   * Destino visual FINAL do gato — lookup PURO sobre o contrato da sim:
+   * - actionTargetId → interaction point do slot do móvel (LOCAL → mundo);
+   * - navPointId     → navigation point de mesmo id na sala atual do gato.
+   */
+  private resolveCatDestination(state: CatState): RoutePoint | null {
     if (state.actionPhase !== "traveling" && state.actionPhase !== "interacting") return null;
 
     if (state.actionTargetId) {
-      for (const room of this.ctx.simulation.rooms) {
-        const instance = room.furniture.find(f => f.id === state.actionTargetId);
-        if (!instance) continue;
-        const def = getRoomDefinition(room.id);
-        const slot = getSlot(def, instance.slotId);
-        return slot ? getSlotInteractionPoint(def, slot) : null;
-      }
-      return null;
+      const found = this.ctx.simulation.findFurniture(state.actionTargetId);
+      if (!found) return null;
+      return getSlotInteractionWorld(found.room, found.instance);
     }
 
     if (!state.navPointId) return null;
-    const def = getRoomDefinition(state.roomId);
-    const point = navPointById(def, state.navPointId);
-    return point ?? roomCenter(def);
-  };
+    const room = this.ctx.simulation.getRoom(state.currentRoomId);
+    const type = room ? findRoomType(room.typeId) : undefined;
+    if (!room || !type) return null;
+    const point = type.navigationPoints.find(p => p.id === state.navPointId);
+    if (!point) return null;
+    return worldPositionForLocalPoint(type, room.placement, point);
+  }
 
   constructor(ctx: GameViewContext) {
     super(SCENE_KEY);
@@ -105,20 +219,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    const rooms = this.computeWorldBounds();
+    this.worldBounds = this.computeWorldBounds();
+    const rooms = this.worldBounds;
+    const frame = this.worldFrameFor(rooms);
 
-    for (const def of roomDefinitions) {
-      this.roomViews.set(def.id, new RoomView(this, def));
-    }
-
-    // escadas funcionais por quarto: camada acima dos fundos (0), abaixo de
-    // decor (8)/móveis/gatos — o gato caminha SOBRE os degraus (depth y+0.5)
-    this.add.existing(new StairView(this, privateRoomIds()));
+    this.syncStairs();
 
     this.drawLawnDecor(rooms);
 
     // fachada: telhado + letreiro + chaminé acima do 1º andar (mundo cresce p/ cima)
-    new FacadeView(this, { x: 8, width: rooms.width, roofY: rooms.y, baseY: rooms.y + rooms.height });
+    this.syncFacade();
 
     // vida ambiente: borboletas de dia, vagalumes à noite
     this.ambientLife = new AmbientLife(this, rooms);
@@ -140,23 +250,29 @@ export class GameScene extends Phaser.Scene {
     });
 
     this.dayOverlay = this.add
-      .rectangle(-200, -260, rooms.width + 400, rooms.height + 520, 0x000000, 0)
+      .rectangle(frame.day.x, frame.day.y, frame.day.width, frame.day.height, 0x000000, 0)
       .setOrigin(0, 0)
       .setDepth(DAYNIGHT_DEPTH);
 
     // véu da noite SÓ no exterior (gramado + fundo): multiplicativo azulado que
     // faz as janelas acesas lerem como "noite" sem lavar o interior das salas
     this.exteriorNight = this.add
-      .rectangle(-800, -400, rooms.width + 1600, rooms.height + 800, EXTERIOR_NIGHT_COLOR, 0)
+      .rectangle(
+        frame.exterior.x,
+        frame.exterior.y,
+        frame.exterior.width,
+        frame.exterior.height,
+        EXTERIOR_NIGHT_COLOR,
+        0
+      )
       .setOrigin(0, 0)
       .setDepth(-9)
       .setBlendMode(Phaser.BlendModes.MULTIPLY);
 
     // o mundo cresce para cima para acomodar o telhado/letreiro da fachada
-    const world = { x: -20, y: -116, width: rooms.width + 40, height: rooms.height + 266 };
     const camera = this.cameras.main;
-    camera.setBounds(world.x, world.y, world.width, world.height);
-    this.fitCamera(world);
+    camera.setBounds(frame.camera.x, frame.camera.y, frame.camera.width, frame.camera.height);
+    this.fitCamera({ width: frame.camera.width, height: frame.camera.height });
     this.setupInput();
 
     this.syncViews();
@@ -167,12 +283,83 @@ export class GameScene extends Phaser.Scene {
   // API para o integrador (UI DOM chama via game.scene.getScene(SCENE_KEY))
   // ===========================================================================
 
-  setSelectedRoom(roomId: RoomId | null): void {
+  setSelectedRoom(roomId: RoomInstanceId | null): void {
     this.selectedRoomId = roomId;
   }
 
   setBuildMode(build: boolean): void {
     this.buildMode = build;
+  }
+
+  /**
+   * v0.3 §49: modo EXPAND — pinta ghosts válidos no PRÓPRIO prédio; o toque
+   * numa célula válida confirma (onBuildPlaced) e sai do modo.
+   */
+  setPlacementMode(typeId: RoomTypeId | null): void {
+    this.placementTypeId = typeId;
+    this.placementGhosts?.destroy();
+    this.placementGhosts = null;
+    this.placementCells = [];
+    if (!typeId) return;
+    const type = findRoomType(typeId);
+    if (!type) return;
+
+    const layout = this.ctx.simulation.hotelLayout;
+    const graphics = this.add.graphics().setDepth(950);
+    this.placementGhosts = graphics;
+    for (let floor = 0; floor < layout.floorsUnlocked; floor++) {
+      if (type.footprint.height > bandHeight(floor)) continue;
+      const maxColumn = Math.floor(
+        (layout.columnsUnlocked * hotelGeometry.cellWidth - type.footprint.width) /
+          hotelGeometry.cellWidth
+      );
+      for (let column = 0; column <= maxColumn; column++) {
+        if (this.placementOccupied(type, floor, column)) continue;
+        const bounds = worldBoundsForRoom(type, { floor, column });
+        this.placementCells.push({
+          floor,
+          column,
+          rect: new Phaser.Geom.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
+        });
+        graphics.fillStyle(0x7fa06b, 0.32);
+        graphics.fillRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
+        graphics.lineStyle(3, 0x7fa06b, 0.9);
+        graphics.strokeRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
+      }
+    }
+    // §49: o mundo (e a câmera) cresce para INCLUIR os ghosts — sem isso as
+    // células além da borda do prédio ficam fora do alcance do jogador.
+    if (this.placementCells.length > 0) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const cell of this.placementCells) {
+        minX = Math.min(minX, cell.rect.x);
+        minY = Math.min(minY, cell.rect.y);
+        maxX = Math.max(maxX, cell.rect.x + cell.rect.width);
+        maxY = Math.max(maxY, cell.rect.y + cell.rect.height);
+      }
+      this.growWorldBounds({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+    }
+  }
+
+  /** Réplica GEOMÉTRICA da regra de colisão do buildRoomAt (sem mutar a sim). */
+  private placementOccupied(
+    type: RoomTypeDefinition,
+    floor: number,
+    column: number
+  ): boolean {
+    const widthColumns = type.footprint.width / hotelGeometry.cellWidth;
+    for (const room of this.ctx.simulation.rooms) {
+      if (room.placement.floor !== floor) continue;
+      const otherType = getRoomType(room.typeId);
+      const otherColumns = otherType.footprint.width / hotelGeometry.cellWidth;
+      if (
+        column < room.placement.column + otherColumns &&
+        room.placement.column < column + widthColumns
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   getSelectedCatId(): string | null {
@@ -203,76 +390,149 @@ export class GameScene extends Phaser.Scene {
   }
 
   private syncViews(): void {
+    this.syncStairs();
+    this.syncFacade();
     this.syncRooms();
+    this.syncFurniture();
     this.syncCats();
   }
 
-  private syncRooms(): void {
-    const liveKeys = new Set<string>();
-    for (const room of this.ctx.simulation.rooms) {
-      const view = this.roomViews.get(room.id);
-      if (view) {
-        view.sync(room, this.buildMode, room.id === this.selectedRoomId);
-      }
-      const def = getRoomDefinition(room.id);
-      for (const instance of room.furniture) {
-        const key = `${room.id}:${instance.id}`;
-        liveKeys.add(key);
-        const existing = this.furnitureViews.get(key);
-        if (existing) {
-          existing.updateFromInstance(instance);
-          continue;
-        }
-        this.createFurnitureView(room, instance, def);
-      }
-    }
-    for (const [key, view] of this.furnitureViews) {
-      if (!liveKeys.has(key)) {
-        view.destroy();
-        this.furnitureViews.delete(key);
-      }
-    }
+  /** Escadas: assinatura do conjunto de salas com escada → rebuild da camada. */
+  private syncStairs(): void {
+    this.stairLayer.sync(
+      this.ctx.simulation.rooms
+        .filter(r => findRoomType(r.typeId)?.stair)
+        .map(r => `${r.id}@${r.placement.floor}:${r.placement.column}`)
+        .join("|")
+    );
   }
 
-  private createFurnitureView(room: RoomState, instance: FurnitureInstance, def: RoomDefinition): void {
-    const slot = getSlot(def, instance.slotId);
-    if (!slot) return;
-    const view = new FurnitureView(this, slot, instance);
-    view.setDepth(slot.type === "wall" ? 8 : slot.y - 1);
-    this.furnitureViews.set(`${room.id}:${instance.id}`, view);
+  /** Fachada + limites do mundo: assinatura do room-set inteiro. */
+  private syncFacade(): void {
+    this.facadeLayer.sync(
+      this.ctx.simulation.rooms
+        .map(r => `${r.id}:${r.typeId}@${r.placement.floor}:${r.placement.column}`)
+        .sort()
+        .join("|")
+    );
+  }
+
+  private syncRooms(): void {
+    this.roomSync.sync(
+      this.ctx.simulation.rooms.map(room => ({
+        key: room.id,
+        meta: {
+          id: room.id,
+          type: getRoomType(room.typeId),
+          placement: room.placement,
+          name: this.ctx.simulation.roomName(room.id),
+          state: room,
+          selected: room.id === this.selectedRoomId
+        }
+      }))
+    );
+  }
+
+  private syncFurniture(): void {
+    this.furnitureSync.sync(
+      this.ctx.simulation.rooms.flatMap(room => {
+        const type = getRoomType(room.typeId);
+        return room.furniture.flatMap(instance => {
+          const slot = getSlot(type, instance.slotId);
+          if (!slot) return [];
+          return [
+            {
+              key: `${room.id}:${instance.id}`,
+              meta: {
+                room,
+                instance,
+                slot,
+                world: worldPositionForLocalPoint(type, room.placement, slot)
+              }
+            }
+          ];
+        });
+      })
+    );
   }
 
   private syncCats(): void {
-    const liveIds = new Set<string>();
-    for (const state of this.ctx.simulation.cats) {
-      liveIds.add(state.id);
-      let view = this.catViews.get(state.id);
-      if (!view) {
-        view = new CatView(
-          this,
-          state,
-          this.catSpawnPoint(state),
-          this.resolveCatDestination,
-          () => this.ctx.simulation.speed
-        );
-        this.catViews.set(state.id, view);
-      }
-      view.updateFromState(state);
-    }
-    for (const [id, view] of this.catViews) {
-      if (!liveIds.has(id)) {
-        view.destroy();
-        this.catViews.delete(id);
-      }
-    }
-    if (this.selectedCatId !== null && !liveIds.has(this.selectedCatId)) {
+    this.catSync.sync(this.ctx.simulation.cats.map(state => ({ key: state.id, meta: state })));
+    if (this.selectedCatId !== null && !this.catSync.views.has(this.selectedCatId)) {
       this.selectedCatId = null; // checkout não derruba a seleção da UI via view
     }
   }
 
+  /** Retângulo do mundo expandido por folgas laterais explícitas (px). */
+  private static frameRect(
+    bounds: { x: number; y: number; width: number; height: number },
+    left: number,
+    top: number,
+    right: number,
+    bottom: number
+  ): { x: number; y: number; width: number; height: number } {
+    return {
+      x: bounds.x - left,
+      y: bounds.y - top,
+      width: bounds.width + left + right,
+      height: bounds.height + top + bottom
+    };
+  }
+
+  /**
+   * Janela do mundo ao redor do retângulo das salas — ÚNICA fonte das folgas
+   * (câmera, véu dia/noite e véu exterior), consumida por create() e por
+   * growWorldBounds() para que nunca divirjam.
+   */
+  private worldFrameFor(rooms: { x: number; y: number; width: number; height: number }): {
+    camera: { x: number; y: number; width: number; height: number };
+    day: { x: number; y: number; width: number; height: number };
+    exterior: { x: number; y: number; width: number; height: number };
+  } {
+    return {
+      camera: GameScene.frameRect(rooms, 40, 156, 0, 110),
+      day: GameScene.frameRect(rooms, 220, 300, 180, 220),
+      exterior: GameScene.frameRect(rooms, 820, 440, 780, 360)
+    };
+  }
+
+  /**
+   * União MONOTÔNICA do mundo conhecido: a câmera só ganha área, nunca perde
+   * (sem re-enquadrar/sacudir o jogador); os véus dia/noite acompanham.
+   */
+  private growWorldBounds(bounds: { x: number; y: number; width: number; height: number }): void {
+    const old = this.worldBounds;
+    const x = Math.min(old.x, bounds.x);
+    const y = Math.min(old.y, bounds.y);
+    const right = Math.max(old.x + old.width, bounds.x + bounds.width);
+    const bottom = Math.max(old.y + old.height, bounds.y + bounds.height);
+    const grew =
+      x !== old.x || y !== old.y || right !== old.x + old.width || bottom !== old.y + old.height;
+    this.worldBounds = { x, y, width: right - x, height: bottom - y };
+    if (!grew) return;
+
+    const frame = this.worldFrameFor(this.worldBounds);
+    this.cameras.main.setBounds(
+      frame.camera.x,
+      frame.camera.y,
+      frame.camera.width,
+      frame.camera.height
+    );
+    // véus dia/noite acompanham o novo retângulo
+    this.dayOverlay
+      ?.setPosition(frame.day.x, frame.day.y)
+      .setSize(frame.day.width, frame.day.height);
+    this.exteriorNight
+      ?.setPosition(frame.exterior.x, frame.exterior.y)
+      .setSize(frame.exterior.width, frame.exterior.height);
+  }
+
   private catSpawnPoint(state: CatState): { x: number; y: number } {
-    const def = getRoomDefinition(state.roomId);
-    return navPointById(def, "door") ?? roomCenter(def);
+    const room = this.ctx.simulation.getRoom(state.currentRoomId);
+    const type = room ? findRoomType(room.typeId) : undefined;
+    if (!room || !type) return { x: 0, y: 0 };
+    const door = type.navigationPoints.find(p => p.id === "door");
+    return door ? worldPositionForLocalPoint(type, room.placement, door) : { x: 0, y: 0 };
   }
 
   // ===========================================================================
@@ -304,7 +564,7 @@ export class GameScene extends Phaser.Scene {
     const lightsK = Phaser.Math.Clamp((t - LIGHTS_ON_START) / 0.12, 0, 1);
     if (lightsK !== this.lightsK) {
       this.lightsK = lightsK;
-      for (const view of this.roomViews.values()) view.setNight(lightsK);
+      for (const view of this.roomSync.views.values()) view.setNight(lightsK);
       this.ambientLife?.setNight(lightsK >= 0.5 ? 1 : 0);
       if (this.exteriorNight) this.exteriorNight.setFillStyle(EXTERIOR_NIGHT_COLOR, 0.42 * lightsK);
     }
@@ -315,13 +575,13 @@ export class GameScene extends Phaser.Scene {
     if (minute !== this.lastClockMin) {
       this.lastClockMin = minute;
       const hour = Math.floor(totalMinutes / 60) % 24;
-      for (const view of this.roomViews.values()) view.setClock(hour, minute);
+      for (const view of this.roomSync.views.values()) view.setClock(hour, minute);
     }
   }
 
   private updateSelectionRing(): void {
     if (!this.selectionRing) return;
-    const view = this.selectedCatId ? this.catViews.get(this.selectedCatId) : undefined;
+    const view = this.selectedCatId ? this.catSync.views.get(this.selectedCatId) : undefined;
     if (!view) {
       this.selectionRing.setVisible(false);
       return;
@@ -393,9 +653,22 @@ export class GameScene extends Phaser.Scene {
     camera.zoom = Phaser.Math.Clamp(camera.zoom * factor, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM);
   }
 
-  /** Clique discreto: gato > slot (modo build) > sala; fundo limpa gato. */
+  /** Clique discreto: ghost (placement) > gato > slot (build) > sala (coleta) > fundo. */
   private handleClick(pointer: Phaser.Input.Pointer): void {
     const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+
+    // v0.3 §49: placement mode consome o clique inteiro.
+    if (this.placementTypeId && this.placementGhosts) {
+      for (const cell of this.placementCells) {
+        if (cell.rect.contains(world.x, world.y)) {
+          const typeId = this.placementTypeId;
+          this.setPlacementMode(null);
+          this.ctx.onBuildPlaced?.(typeId, cell.floor, cell.column);
+          return;
+        }
+      }
+      return; // célula inválida no modo placement: clique ignorado
+    }
 
     const catHit = this.findCatAt(world.x, world.y);
     if (catHit) {
@@ -404,7 +677,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    for (const [roomId, view] of this.roomViews) {
+    for (const [roomId, view] of this.roomSync.views) {
       const slotId = view.findSlotAt(world.x, world.y);
       if (slotId) {
         this.ctx.onSlotClicked?.(roomId, slotId);
@@ -412,8 +685,18 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    for (const [roomId, view] of this.roomViews) {
+    for (const [roomId, view] of this.roomSync.views) {
       if (view.containsPoint(world.x, world.y)) {
+        // v0.3 §30: sala produtiva com algo pronto → coleta no toque + FX.
+        const room = this.ctx.simulation.getRoom(roomId);
+        const hasReady = room?.production.some(
+          j => j.progressGameSeconds >= j.durationGameSeconds
+        );
+        if (hasReady && room) {
+          this.ctx.simulation.collectProduction(roomId);
+          this.spawnCollectFx(world.x, world.y);
+          return;
+        }
         this.selectedRoomId = roomId;
         this.ctx.onRoomSelected?.(roomId);
         return;
@@ -424,10 +707,24 @@ export class GameScene extends Phaser.Scene {
     this.ctx.onCatSelected?.(null);
   }
 
+  /** FX de coleta (§30): pontinho que sobe e some — satisfação sem popup. */
+  private spawnCollectFx(x: number, y: number): void {
+    const dot = this.add.circle(x, y, 9, 0xf3eedd, 1).setStrokeStyle(3, 0x8a6a4a, 1).setDepth(980);
+    this.tweens.add({
+      targets: dot,
+      y: y - 60,
+      alpha: 0,
+      scale: 0.6,
+      duration: 620,
+      ease: "Sine.easeOut",
+      onComplete: () => dot.destroy()
+    });
+  }
+
   private findCatAt(worldX: number, worldY: number): string | null {
     let bestId: string | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
-    for (const [id, view] of this.catViews) {
+    for (const [id, view] of this.catSync.views) {
       const distance = view.hitDistance(worldX, worldY);
       if (distance === null) continue;
       if (distance < bestDistance) {
@@ -537,22 +834,28 @@ export class GameScene extends Phaser.Scene {
   }
 
   private computeWorldBounds(): { x: number; y: number; width: number; height: number } {
-    let width = 0;
-    let height = 0;
-    for (const def of roomDefinitions) {
-      width = Math.max(width, def.bounds.x + def.bounds.width);
-      height = Math.max(height, def.bounds.y + def.bounds.height);
+    const entries = this.ctx.simulation.rooms.map(room => ({
+      type: getRoomType(room.typeId),
+      placement: room.placement
+    }));
+    const bounds = worldBoundsForRooms(entries);
+    return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+  }
+
+  /** X de cada passagem na laje: ponto onde a diagonal da escada a cruza. */
+  private stairPassthroughXs(): number[] {
+    const xs: number[] = [];
+    const midY = slabMidY(1);
+    for (const room of this.ctx.simulation.rooms) {
+      const type = findRoomType(room.typeId);
+      if (!type?.stair) continue;
+      const stair = stairwayForRoom(type, room.placement);
+      if (!stair) continue;
+      const t = (midY - stair.top.y) / (stair.bottom.y - stair.top.y);
+      xs.push(stair.top.x + (stair.bottom.x - stair.top.x) * t);
     }
-    return { x: 0, y: 0, width, height };
+    return xs;
   }
 }
 
 export const SCENE_KEY = "Game";
-
-function navPointById(
-  def: ReturnType<typeof getRoomDefinition>,
-  id: string
-): { x: number; y: number } | null {
-  const point = def.navigationPoints.find(p => p.id === id);
-  return point ? { x: point.x, y: point.y } : null;
-}

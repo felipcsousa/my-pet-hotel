@@ -17,13 +17,13 @@
 //   mesmo tempo (o timer é cancelado no instante em que o handle resolve).
 
 import { GameSimulation } from "../simulation/GameSimulation";
-import type { GameViewHandle, RoomId, SimulationListener } from "../types/game";
+import type { GameViewHandle, RoomInstanceId, SimulationListener } from "../types/game";
 import { audio } from "../audio/AudioService";
 import { balance } from "../data/balance";
-import { getRoomDefinition } from "../data/rooms";
-import { load, save as persistSave } from "../save/SaveGame";
+import { LocalStorageSaveRepository, type SaveWriteStatus } from "../save/LocalStorageSaveRepository";
+import { parseSavePayload } from "../simulation/save/migrateSave";
 import { el, toast, type TabId, type UiHooks } from "../ui/dom";
-import { strings } from "../ui/strings";
+import { reasonText, strings } from "../ui/strings";
 import { HUD } from "../ui/HUD";
 import { BottomNav } from "../ui/BottomNav";
 import { CatPanel } from "../ui/CatPanel";
@@ -37,6 +37,11 @@ import { EndScreen } from "../ui/EndScreen";
 // --- timing ------------------------------------------------------------------
 
 const UI_TICK_MS = 125; // ~8×/s (HUD/painéis)
+/** Janela mínima entre persistências no tick de UI (debounce §16, 250–500ms). */
+const PERSIST_DEBOUNCE_MS = 300;
+
+/** Estado do autosave exibido no DebugPanel (§17). */
+export type SaveStatus = "saved" | "storage-unavailable" | "quota-exceeded" | "validation-failure" | "idle";
 
 export class GameApp {
   private sim: GameSimulation | null = null;
@@ -62,7 +67,19 @@ export class GameApp {
 
   private fps = 0;
   private stopped = false;
+  /** §65: telemetria mínima de playtest (console/export via getTelemetry). */
+  private telemetry = {
+    roomsBuilt: 0,
+    roomsDemolished: 0,
+    productionStarted: 0,
+    productionCollected: 0,
+    requestsFulfilled: 0
+  };
   private unsubscribe: (() => void) | null = null;
+  private repository = new LocalStorageSaveRepository();
+  private saveStatus: SaveStatus = "idle";
+  private lastPersistAt = 0;
+  private lastPersistedVersion = -1;
   private simTimer: number | null = null;
   private uiTimer: number | null = null;
   private rafHandle: number | null = null;
@@ -77,21 +94,32 @@ export class GameApp {
     this.stopped = false;
     this.ac = new AbortController();
 
-    // 1. Simulação: carrega save válido ou inicia novo jogo (GRD §99-101).
-    const loaded = load();
+    // 1. Simulação: carrega save V2, migra V1 ou inicia novo jogo (GRD §99-101,
+    // §18). Parse falhou? O payload ORIGINAL fica intacto no storage (nada é
+    // sobrescrito até a primeira persistência bem-sucedida).
+    const loaded = this.repository.loadRaw();
     let sim: GameSimulation;
-    if (loaded.save) {
-      try {
-        sim = GameSimulation.fromSave(loaded.save);
-      } catch {
+    let migratedFromV1 = false;
+    const rawSource = loaded.raw ?? loaded.v2Raw ?? loaded.legacyRaw;
+    if (rawSource !== null) {
+      const parsed = parseSavePayload(rawSource);
+      if ("save" in parsed) {
+        sim = GameSimulation.fromSave(parsed.save);
+        migratedFromV1 = parsed.migratedFromV1;
+      } else {
+        console.warn("[GameApp] save inválido:", parsed.error);
+        this.saveStatus = "validation-failure";
         sim = GameSimulation.newGame();
         toast(strings.save.corruptToast, "error");
       }
     } else {
       sim = GameSimulation.newGame();
-      if (loaded.corrupt) toast(strings.save.corruptToast, "error");
     }
     this.sim = sim;
+    if (migratedFromV1) {
+      console.info("[GameApp] save v1 migrado para v2.");
+      this.persist(); // grava já no formato novo (original v1 permanece até cá)
+    }
 
     // 2. Hooks compartilhados com os painéis.
     this.hooks = {
@@ -107,6 +135,11 @@ export class GameApp {
       openBuildFor: roomId => {
         this.setActiveTab("build");
         this.buildPanel.selectRoom(roomId);
+      },
+      startPlacement: typeId => {
+        // §49: mundo primeiro — fecha o modal para o jogador ver o prédio.
+        this.setActiveTab(null);
+        this.view?.setPlacementMode(typeId);
       },
       toast: (message, kind) => toast(message, kind)
     };
@@ -176,7 +209,8 @@ export class GameApp {
       import.meta.env.DEV || debugParams.has("debug") || debugParams.get("debug") === "1";
     this.debugPanel = new DebugPanel(sim, {
       autoShow: debugAuto,
-      getFps: () => this.fps
+      getFps: () => this.fps,
+      getSaveStatus: () => this.getSaveStatus()
     });
     this.debugPanel.mount(floating);
 
@@ -187,6 +221,15 @@ export class GameApp {
 
     this.endScreen = new EndScreen();
     this.endScreen.mount(shell);
+
+    // §22: o overlay de orientação vive no index.html e é revelado só por CSS
+    // (retrato estreito, nenhum JS). Aqui apenas sincronizamos os textos com
+    // strings.ts — o HTML estático é o fallback de primeiro paint / sem JS.
+    const rotateOverlay = document.getElementById("rotate-overlay");
+    const rotateTitle = rotateOverlay?.querySelector<HTMLElement>(".rotate-title");
+    const rotateHint = rotateOverlay?.querySelector<HTMLElement>(".rotate-hint");
+    if (rotateTitle) rotateTitle.textContent = strings.mobile.rotateTitle;
+    if (rotateHint) rotateHint.textContent = strings.mobile.rotateHint;
 
     this.bottomNav = new BottomNav(tab => {
       audio.playSfx("ui-click");
@@ -224,7 +267,7 @@ export class GameApp {
     this.catPanel.refresh();
   }
 
-  private selectRoom(roomId: RoomId | null): void {
+  private selectRoom(roomId: RoomInstanceId | null): void {
     this.roomPanel.setSelectedRoomId(roomId);
     if (roomId) {
       // O painel da sala é um cartão flutuante sobre o canvas: fecha o modal
@@ -242,7 +285,7 @@ export class GameApp {
   // ===========================================================================
 
   /** Sala entrou/saiu do modo construção: cena seleciona a sala e mostra os slots. */
-  private sendBuildRoom(roomId: RoomId | null): void {
+  private sendBuildRoom(roomId: RoomInstanceId | null): void {
     this.view?.setSelectedRoom(roomId);
     this.view?.setBuildMode(roomId !== null);
   }
@@ -266,7 +309,7 @@ export class GameApp {
             toast(
               strings.guests.checkinToast(
                 cat.name,
-                room ? getRoomDefinition(room.id).label : ""
+                room ? sim.roomName(room.id) : ""
               ),
               "success"
             );
@@ -300,7 +343,7 @@ export class GameApp {
         }
         case "room-unlocked": {
           audio.playSfx("purchase");
-          toast(strings.room.unlockToast(getRoomDefinition(event.roomId).label), "success");
+          toast(strings.room.unlockToast(sim.roomName(event.roomId)), "success");
           this.persist();
           break;
         }
@@ -310,6 +353,54 @@ export class GameApp {
         }
         case "mvp-completed": {
           this.endScreen.show(event.stats);
+          this.persist();
+          break;
+        }
+        // --- v0.3: produção, expansão e pedidos ---
+        case "production-started": {
+          this.telemetry.productionStarted += 1;
+          this.persist();
+          break;
+        }
+        case "production-ready": {
+          const readyRoom = sim.getRoom(event.roomId);
+          toast(strings.v03.readyToast(readyRoom ? sim.roomName(event.roomId) : ""), "info");
+          this.persist();
+          break;
+        }
+        case "production-collected": {
+          this.telemetry.productionCollected += event.amount;
+          const label = event.resourceId === "meal" ? strings.v03.inventoryMeals : strings.v03.inventoryLinens;
+          toast(strings.v03.collectedToast(event.amount, label), "success");
+          this.persist();
+          break;
+        }
+        case "room-upgraded": {
+          toast(strings.v03.upgradedToast(sim.roomName(event.roomId), event.level), "success");
+          this.persist();
+          break;
+        }
+        case "floor-expanded": {
+          audio.playSfx("purchase");
+          toast(strings.v03.floorExpandedToast(event.floors), "success");
+          this.persist();
+          break;
+        }
+        case "request-fulfilled": {
+          this.telemetry.requestsFulfilled += 1;
+          const cat = sim.getCat(event.catId);
+          const bonus = event.templateId === "fresh-bedding" ? "$45" : event.templateId === "room-service" ? "$30" : "$35";
+          toast(strings.v03.requestAttendingToast(cat?.name ?? "", bonus), "success");
+          this.persist();
+          break;
+        }
+        case "room-built": {
+          this.telemetry.roomsBuilt += 1;
+          this.persist();
+          break;
+        }
+        case "room-demolished": {
+          this.telemetry.roomsDemolished += 1;
           this.persist();
           break;
         }
@@ -352,14 +443,21 @@ export class GameApp {
   private tickUI(): void {
     if (!this.sim) return;
     audio.setNightAmbience(this.sim.normalizedDayTime >= 0.7); // pássaros × grilos
-    this.hud.refresh();
-    this.catPanel.refresh();
-    this.roomPanel.refresh();
-    this.guestPanel.refresh();
-    this.buildPanel.refresh();
-    this.hotelTab.refresh();
-    this.tutorial.refresh();
-    this.debugPanel.refresh();
+    this.persistIfDue();
+    // §24 — política de atualização de UI: só painéis VISÍVEIS fazem refresh
+    // (painel invisível não faz trabalho de render). Quem (re)fica visível é
+    // desenhado na hora pela mudança de visibilidade — setVisible(true),
+    // selectCat e selectRoom chamam refresh imediatamente. Dentro de cada
+    // painel, uma assinatura de valores (dirty key) evita writes repetidos:
+    // quando nada na tela mudou, o tick de 125ms custa comparações de string.
+    this.hud.refresh(); // sempre visível — a assinatura filtra os writes
+    if (this.catPanel.isVisible()) this.catPanel.refresh();
+    if (this.roomPanel.isVisible()) this.roomPanel.refresh();
+    if (this.guestPanel.isVisible()) this.guestPanel.refresh();
+    if (this.buildPanel.isVisible()) this.buildPanel.refresh();
+    if (this.hotelTab.isVisible()) this.hotelTab.refresh();
+    this.tutorial.refresh(); // barato: só troca texto quando a dica muda
+    if (this.debugPanel.isVisible()) this.debugPanel.refresh();
   }
 
   // ===========================================================================
@@ -428,12 +526,34 @@ export class GameApp {
   }
 
   // ===========================================================================
-  // Persistência (GRD §102: fim do dia, compra importante, desbloqueio, checkout)
+  // Persistência (GRD §102 + Foundation §16-17): debounce por stateVersion no
+  // tick de UI + persistência IMEDIATA em checkout, fim de dia, desbloqueio,
+  // construção/demolição, mvp, visibilitychange e stop().
   // ===========================================================================
+
+  /** Persiste se o estado mudou desde a última gravação e a janela deixou. */
+  private persistIfDue(): void {
+    if (!this.sim) return;
+    const version = this.sim.stateVersion;
+    if (version === this.lastPersistedVersion) return;
+    const now = performance.now();
+    if (now - this.lastPersistAt < PERSIST_DEBOUNCE_MS) return;
+    this.persist();
+  }
 
   private persist(): void {
     if (!this.sim) return;
-    persistSave(this.sim.toSave());
+    this.lastPersistAt = performance.now();
+    this.lastPersistedVersion = this.sim.stateVersion;
+    const status: SaveWriteStatus = this.repository.saveRaw(JSON.stringify(this.sim.toSave()));
+    // Falha de validação só é "curada" por uma gravação bem-sucedida.
+    if (this.saveStatus === "validation-failure" && status !== "saved") return;
+    this.saveStatus = status;
+  }
+
+  /** Status do autosave (DebugPanel §17). */
+  getSaveStatus(): SaveStatus {
+    return this.saveStatus;
   }
 
   // ===========================================================================
@@ -454,6 +574,15 @@ export class GameApp {
         onSlotClicked: (roomId, slotId) => {
           this.setActiveTab("build");
           this.buildPanel.selectSlot(roomId, slotId);
+        },
+        // v0.3 §10: confirmou o ghost → constrói (o Result vira toast via evento
+        // room-built ou reason; falhas de validação já foram filtradas no ghost).
+        onBuildPlaced: (typeId, floor, column) => {
+          if (!this.sim) return;
+          const result = this.sim.buildRoom(typeId, floor, column);
+          if (!result.ok) {
+            toast(reasonText(result.reason), "error");
+          }
         },
         onSceneReady: () => {
           // Cena pronta: reaplica o modo build caso a aba Construir já esteja aberta.
@@ -496,6 +625,7 @@ export class GameApp {
     }
     this.unsubscribe?.();
     this.unsubscribe = null;
+    console.info("[GameApp] telemetria de playtest:", this.telemetry);
     this.persist();
     try {
       this.view?.destroy(true);
@@ -517,6 +647,11 @@ export class GameApp {
   /** Velocidade atual (útil para debug via console: catHotelApp.getSpeed()). */
   getSpeed(): number {
     return this.sim?.speed ?? 0;
+  }
+
+  /** §65: dados de playtest (console: catHotelApp.getTelemetry()). */
+  getTelemetry(): Record<string, number> {
+    return { ...this.telemetry };
   }
 
   /** Define a velocidade (0 = pausa) via código/console. */

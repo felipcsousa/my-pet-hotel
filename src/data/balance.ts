@@ -99,10 +99,8 @@ export const balance = {
     /** Teto = walkSecondsPerRoomWidth × maxSecondsScale. */
     maxSecondsScale: 3,
     minSecondsToPoint: 0.6, // destino dentro do mesmo quarto
-    minSecondsBetweenRooms: 1.2, // destino em outro quarto
-    /** Viagens que trocam de andar (rota real passa pela escada, ~2× a distância
-        nominal): fator aplicado ao tempo para o ritmo visual ficar crível. */
-    stairFactor: 1.6
+    minSecondsBetweenRooms: 1.2 // destino em outro quarto
+    // (stairFactor removido no Foundation v0.2: a rota real já inclui a escada)
   },
 
   // --- normalização de qualidade/fit (soma de atributos → 0-100) ---------------
@@ -138,5 +136,34 @@ export const balance = {
 
   // --- MVP -------------------------------------------------------------------------------
   mvpRequiredRooms: 4,
-  mvpRequiredStays: 10
+  mvpRequiredStays: 10,
+
+  // --- produção (v0.3 GRD §27-33) ----------------------------------------------------------
+  production: {
+    /** Fila por nível da sala produtiva (§29). */
+    queueSlotsByLevel: { 1: 2, 2: 3, 3: 4 },
+    upgradeCostByLevel: { 2: 600, 3: 1200 },
+    upgradeRepLevel: { 2: 2, 3: 3 },
+    /** Soft cap por recurso (§33): bloqueia produção/coleta que excederia; nunca destrói. */
+    storageCapPerResource: 10,
+    /** Fração do cap a partir da qual a UI avisa. */
+    storageWarnRatio: 0.8
+  },
+
+  // --- construção/expansão (v0.3 GRD §12, §15) ---------------------------------------------
+  construction: {
+    /** Fração do custo devolvida na demolição (§15: 50-75%). */
+    demolitionRefundRate: 0.6,
+    /** Custo para desbloquear o próximo andar (chave = andar atual + 1). */
+    floorCost: { 2: 800, 3: 1500 },
+    /** Nível de reputação exigido para o próximo andar (§12). */
+    floorRepLevel: { 2: 2, 3: 3 },
+    /** Teto do vertical slice (§56: 3 andares suportados). */
+    maxFloors: 3
+  },
+
+  // --- reservas futuras (v0.3 GRD §38-39) ---------------------------------------------------
+  reservations: {
+    perMorning: { min: 1, max: 2 }
+  }
 } as const;

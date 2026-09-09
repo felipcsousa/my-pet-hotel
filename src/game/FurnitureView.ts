@@ -38,8 +38,17 @@ export class FurnitureView extends Phaser.GameObjects.Container {
   private readonly kibble: Phaser.GameObjects.Graphics | null;
   private lastCharge = -1;
 
-  constructor(scene: Phaser.Scene, slot: FurnitureSlot, instance: FurnitureInstance) {
-    super(scene, slot.x, slot.y);
+  /**
+   * `worldPoint` é a posição do slot convertida para o mundo pelo GameScene
+   * (slots do tipo são LOCAIS — a conversão vive em hotelGeometry).
+   */
+  constructor(
+    scene: Phaser.Scene,
+    worldPoint: { x: number; y: number },
+    slot: FurnitureSlot,
+    instance: FurnitureInstance
+  ) {
+    super(scene, worldPoint.x, worldPoint.y);
     this.instanceId = instance.id;
     this.slotId = slot.id;
     this.isWallSlot = slot.type === "wall";

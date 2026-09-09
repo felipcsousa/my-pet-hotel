@@ -1,7 +1,7 @@
 // Caretaker: fila de tarefas por prioridade (TDD §59-63, GRD §69-72).
 // Prioridade: foodCritical → cleanCritical → foodNormal → cleanNormal → idle.
 
-import type { CaretakerState, CaretakerTask, RoomState } from "../types/game";
+import type { CaretakerState, CaretakerTask, RoomInstanceState } from "../types/game";
 import { balance } from "../data/balance";
 import { getFurnitureDefinition } from "../data/furniture";
 
@@ -9,7 +9,7 @@ export function createCaretakerState(): CaretakerState {
   return { hired: false, currentTask: null, taskTimeRemaining: 0 };
 }
 
-function findBowl(rooms: RoomState[], predicate: (charge: number) => boolean): CaretakerTask | null {
+function findBowl(rooms: readonly RoomInstanceState[], predicate: (charge: number) => boolean): CaretakerTask | null {
   for (const room of rooms) {
     for (const instance of room.furniture) {
       const def = getFurnitureDefinition(instance.definitionId);
@@ -21,7 +21,7 @@ function findBowl(rooms: RoomState[], predicate: (charge: number) => boolean): C
   return null;
 }
 
-function findDirtyRoom(rooms: RoomState[], threshold: number): CaretakerTask | null {
+function findDirtyRoom(rooms: readonly RoomInstanceState[], threshold: number): CaretakerTask | null {
   for (const room of rooms) {
     if (room.hygiene <= threshold) {
       return { kind: "clean-room", roomId: room.id };
@@ -34,7 +34,7 @@ function findDirtyRoom(rooms: RoomState[], threshold: number): CaretakerTask | n
  * Encontra a próxima tarefa do caretaker respeitando a prioridade do GRD §72.
  * Só considera salas desbloqueadas.
  */
-export function findNextCaretakerTask(rooms: RoomState[]): CaretakerTask | null {
+export function findNextCaretakerTask(rooms: readonly RoomInstanceState[]): CaretakerTask | null {
   const unlocked = rooms.filter(r => r.unlocked);
   if (unlocked.length === 0) return null;
 

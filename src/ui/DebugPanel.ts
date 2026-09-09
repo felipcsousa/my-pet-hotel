@@ -5,20 +5,25 @@
 
 import type { GameSimulation } from "../simulation/GameSimulation";
 import type { ScoredAction } from "../simulation/CatDecision";
-import { clear } from "../save/SaveGame";
+import type { SaveStatus } from "../app/GameApp";
+import { LocalStorageSaveRepository } from "../save/LocalStorageSaveRepository";
 import { audio } from "../audio/AudioService";
-import { button, clearChildren, el } from "./dom";
+import { button, clearChildren, el, Keyed, signature } from "./dom";
 import { strings } from "./strings";
 
 export interface DebugOptions {
   /** Abre o painel automaticamente (import.meta.env.DEV ou ?debug=1). */
   autoShow: boolean;
   getFps: () => number;
+  /** Status do autosave (§17) — "—" quando o app não informa. */
+  getSaveStatus?: () => SaveStatus;
 }
 
 export class DebugPanel {
   private readonly sim: GameSimulation;
   private readonly getFps: () => number;
+  private readonly getSaveStatus: (() => SaveStatus) | null;
+  private saveStatusEl: HTMLElement | null = null;
 
   private root!: HTMLElement;
   private visible = false;
@@ -31,10 +36,13 @@ export class DebugPanel {
   private catSection!: HTMLElement;
   private scoresList!: HTMLElement;
   private needButtons: HTMLButtonElement[] = [];
+  /** §24: assinatura da seção do gato — igual ⇒ sem rebuild por tick. */
+  private catSectionKey = new Keyed();
 
   constructor(sim: GameSimulation, options: DebugOptions) {
     this.sim = sim;
     this.getFps = options.getFps;
+    this.getSaveStatus = options.getSaveStatus ?? null;
     this.visible = options.autoShow;
   }
 
@@ -50,6 +58,7 @@ export class DebugPanel {
     this.clockEl = this.statRow(stats, strings.debug.clock);
     this.economyEl = this.statRow(stats, strings.debug.economy);
     this.musicEl = this.statRow(stats, strings.debug.music);
+    this.saveStatusEl = this.statRow(stats, strings.debug.saveStatus);
     this.root.appendChild(stats);
 
     this.catSection = el("div", "debug-cat");
@@ -87,11 +96,28 @@ export class DebugPanel {
       { label: strings.debug.setFun0, run: () => this.setNeedOfSelected("fun", 0) },
       { label: strings.debug.unlockAllRooms, run: () => this.sim.debugUnlockAllRooms() },
       { label: strings.debug.stressTest, run: () => this.sim.debugStressTestSpawn(20) },
+      // --- v0.3 §64 ---
+      { label: strings.v03.debugAddMeal, run: () => this.sim.debugAddResource("meal", 1) },
+      { label: strings.v03.debugAddLinen, run: () => this.sim.debugAddResource("linen", 1) },
+      { label: strings.v03.debugFillInventory, run: () => this.sim.debugFillInventory() },
+      { label: strings.v03.debugFinishProduction, run: () => this.sim.debugFinishProduction() },
+      { label: strings.v03.debugExpandFloor, run: () => this.sim.debugExpandFloor() },
+      { label: strings.v03.debugSpawnReservation, run: () => this.sim.debugSpawnReservation() },
+      {
+        label: strings.v03.debugBuildFree,
+        run: () => {
+          // Primeira célula livre no térreo para uma cozinha (2 colunas).
+          for (let column = 0; column <= 14; column++) {
+            const result = this.sim.debugBuildRoom("kitchen", 0, column);
+            if (result.ok) return;
+          }
+        }
+      },
       {
         label: strings.debug.resetSave,
         run: () => {
           if (window.confirm(strings.debug.resetConfirm)) {
-            clear();
+            new LocalStorageSaveRepository().clear();
             window.location.reload();
           }
         }
@@ -124,9 +150,16 @@ export class DebugPanel {
     this.selectedCatId = catId;
   }
 
+  /** Painel aberto? (§24 — fechado, o refresh custa zero.) */
+  isVisible(): boolean {
+    return this.visible;
+  }
+
   toggle(): void {
     this.visible = !this.visible;
     this.root.hidden = !this.visible;
+    // §24: ao reaparecer, renderiza na hora (não espera o próximo tick).
+    if (this.visible) this.refresh();
   }
 
   refresh(): void {
@@ -140,8 +173,33 @@ export class DebugPanel {
       this.sim.speed
     );
     this.economyEl.textContent = `$${Math.round(this.sim.money)} · rep ${this.sim.reputation} (nível ${this.sim.reputationLevel()})`;
+    if (this.saveStatusEl) {
+      const status = this.getSaveStatus?.() ?? "idle";
+      this.saveStatusEl.textContent =
+        strings.save.status[status] ?? strings.save.status.idle;
+    }
 
-    this.refreshSelectedCat();
+    // §24: a seção do gato é a parte cara (limpa e reconstrói o DOM) — só
+    // reconstrói quando algo exibido mudou (ação/fase/progresso incluídos).
+    const cat = this.selectedCatId ? this.sim.getCat(this.selectedCatId) : undefined;
+    const catKey = cat
+      ? signature(
+          cat.id,
+          this.needsText(cat),
+          cat.currentRoomId,
+          cat.movement
+            ? `${cat.movement.toRoomId}:${Math.round(cat.movement.progress * 100)}`
+            : "",
+          `${cat.currentAction}:${cat.actionPhase}`,
+          cat.actionTargetId,
+          cat.stayDaysRemaining,
+          (this.sim.getRoom(cat.currentRoomId)?.hygiene ?? 0).toFixed(1),
+          cat.satisfaction.toFixed(1)
+        )
+      : "none";
+    if (this.catSectionKey.changed(catKey)) {
+      this.refreshSelectedCat();
+    }
   }
 
   private refreshSelectedCat(): void {
@@ -160,11 +218,11 @@ export class DebugPanel {
     this.catSection.appendChild(el("h3", "debug-section-title", cat.name));
     const stats = el("div", "debug-stats");
     this.labeledRow(strings.debug.needs, this.needsText(cat), stats);
-    this.labeledRow(strings.debug.room, cat.roomId, stats);
+    this.labeledRow(strings.debug.room, `${cat.currentRoomId}${cat.movement ? ` → ${cat.movement.toRoomId} (${Math.round(cat.movement.progress * 100)}%)` : ""}`, stats);
     this.labeledRow(strings.debug.action, `${cat.currentAction} (${cat.actionPhase})`, stats);
     this.labeledRow(strings.debug.target, cat.actionTargetId ?? "—", stats);
     this.labeledRow(strings.debug.stay, String(cat.stayDaysRemaining), stats);
-    const room = this.sim.getRoom(cat.roomId);
+    const room = this.sim.getRoom(cat.currentRoomId);
     this.labeledRow(strings.debug.hygiene, room ? room.hygiene.toFixed(1) : "—", stats);
     this.labeledRow(strings.debug.satisfaction, cat.satisfaction.toFixed(1), stats);
     this.catSection.appendChild(stats);

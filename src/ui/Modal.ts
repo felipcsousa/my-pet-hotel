@@ -131,6 +131,16 @@ export class Modal {
     this.closeBtn.focus({ preventScroll: true });
   }
 
+  /**
+   * Trio comum de abertura dos painéis de modal (GuestPanel/BuildPanel/HotelTab):
+   * open + scroll do corpo ao topo + primeiro render.
+   */
+  openPanel(options: ModalOptions, refresh: () => void): void {
+    this.open(options);
+    this.bodyEl.scrollTop = 0;
+    refresh();
+  }
+
   /** Atualiza a linha pequena sob o título sem reabrir o modal. */
   setSubtitle(text: string | null, icon?: string): void {
     if (!text) {

@@ -313,3 +313,27 @@
   font-weight: 700;
   color: var(--accent-deep);
 }
+
+/* --- v0.3: Build EXPAND + produção + reservas + pedido ---------------------- */
+.build-mode-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.mode-tab { flex: 1; opacity: 0.6; }
+.mode-tab.active { opacity: 1; outline: 2px solid var(--accent, #d98e4a); }
+.build-expand-section { display: grid; gap: 14px; }
+.expand-type-card { border: 2px solid #e2d4b8; border-radius: 12px; padding: 10px; display: grid; gap: 6px; background: #fdf6e7; }
+.expand-type-name { margin: 0; font-weight: 700; }
+.expand-type-sub { font-size: 12px; color: #7a6a52; }
+.room-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.expand-floor-row, .expand-upgrade-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.expand-floor-info, .expand-upgrade-name { font-weight: 600; }
+.expand-upgrade-sub { font-size: 12px; color: #7a6a52; flex: 1; }
+.production-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.production-item { background: #f4ead2; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.production-item.ready { background: #dff0d8; font-weight: 700; }
+.reservation-section { margin-bottom: 14px; }
+.reservation-card { display: flex; align-items: center; gap: 10px; background: #fdf6e7; border: 2px dashed #e2d4b8; border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; }
+.reservation-info { display: flex; flex-direction: column; gap: 2px; }
+.reservation-name { font-weight: 700; }
+.reservation-request { font-size: 12px; color: #8a6a4a; }
+.cat-request-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.request-value.fulfilled { color: #4e7a3a; font-weight: 700; }
+.hud-inventory-warn { outline: 2px solid #d9a441; }

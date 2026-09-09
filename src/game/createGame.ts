@@ -2,7 +2,7 @@
 // A simulação é criada ANTES (GameSimulation.newGame/fromSave) e injetada via ctx.
 
 import Phaser from "phaser";
-import type { GameViewHandle, RoomId } from "../types/game";
+import type { GameViewHandle, RoomInstanceId, RoomTypeId } from "../types/game";
 import type { GameSimulation } from "../simulation/GameSimulation";
 import { BootScene } from "./BootScene";
 import { GameScene } from "./GameScene";
@@ -16,12 +16,14 @@ export interface GameViewContext {
   simulation: GameSimulation;
   /** Gato clicado no mundo (null = clique no vazio / desseleção). */
   onCatSelected?: (catId: string | null) => void;
-  /** Sala clicada no mundo. */
-  onRoomSelected?: (roomId: RoomId) => void;
+  /** Sala (instância) clicada no mundo. */
+  onRoomSelected?: (roomId: RoomInstanceId) => void;
   /** Slot vazio clicado com o modo build ativo. */
-  onSlotClicked?: (roomId: RoomId, slotId: string) => void;
+  onSlotClicked?: (roomId: RoomInstanceId, slotId: string) => void;
   /** Cena de jogo pronta (mundo montado, views sincronizadas). */
   onSceneReady?: () => void;
+  /** v0.3 §49: jogador confirmou o ghost de construção (célula andar×coluna). */
+  onBuildPlaced?: (typeId: RoomTypeId, floor: number, column: number) => void;
 }
 
 /**
@@ -61,8 +63,10 @@ export function createGame(container: HTMLElement, ctx: GameViewContext): GameVi
   }
 
   return {
-    setSelectedRoom: (roomId: RoomId | null) => scene.setSelectedRoom(roomId),
+    setSelectedRoom: (roomId: RoomInstanceId | null) => scene.setSelectedRoom(roomId),
     setBuildMode: (build: boolean) => scene.setBuildMode(build),
+    // v0.3 §49: ghost de construção no mundo (GameScene pinta as células válidas).
+    setPlacementMode: (typeId: RoomTypeId | null) => scene.setPlacementMode(typeId),
     destroy: (removeCanvas?: boolean) => {
       resizeObserver.disconnect();
       game.destroy(removeCanvas ?? false);

@@ -9,11 +9,12 @@ import type {
   FurnitureCategory,
   FurnitureDefinition,
   FurnitureSlot,
-  RoomId,
-  RoomState
+  RoomInstanceState,
+  RoomInstanceId
 } from "../types/game";
 import { furnitureList, getFurnitureDefinition } from "../data/furniture";
-import { getRoomDefinition } from "../data/rooms";
+import { getRoomType, instanceUnlockRequirement, isProductionRoom } from "../data/roomTypes";
+import { balance } from "../data/balance";
 import { audio } from "../audio/AudioService";
 import {
   button,
@@ -21,8 +22,11 @@ import {
   el,
   furnitureImage,
   handleResult,
+  Keyed,
+  signature,
   type UiHooks
 } from "./dom";
+import type { RoomTypeId } from "../types/game";
 import { icons } from "./icons";
 import { money, strings } from "./strings";
 import { Modal } from "./Modal";
@@ -32,6 +36,12 @@ export class BuildPanel {
   private readonly hooks: UiHooks;
   private readonly modal = new Modal();
 
+  /** §48: dois modos internos — EXPAND (construir/ampliar/melhorar) e INTERIOR. */
+  private mode: "expand" | "interior" = "interior";
+  private expandSection!: HTMLElement;
+  private modeTabs!: HTMLElement;
+  private expandTab!: HTMLButtonElement;
+  private interiorTab!: HTMLButtonElement;
   private roomStep!: HTMLElement;
   private roomChips!: HTMLElement;
   private slotSection!: HTMLElement;
@@ -39,16 +49,19 @@ export class BuildPanel {
   private catalogSection!: HTMLElement;
   private catalogList!: HTMLElement;
 
-  private buildRoomId: RoomId | null = null;
+  private buildRoomId: RoomInstanceId | null = null;
   private buildSlotId: string | null = null;
 
   /** Passos concluídos colapsam em linha-resumo; "Trocar" reabre. */
   private roomsExpanded = true;
   private slotsExpanded = true;
 
-  private roomsKey = "";
-  private slotsKey = "";
-  private catalogKey = "";
+  /** §24: dirty-key única (carteira + estado dos três passos — ver
+      panelSignature). As quatro chaves internas que existiam aqui cobriam
+      exatamente o mesmo conteúdo e foram colapsadas neste gate. */
+  private key = new Keyed();
+  /** Dirty-key da seção EXPAND (dinheiro/rep/andares/níveis). */
+  private expandKey = new Keyed();
 
   constructor(sim: GameSimulation, hooks: UiHooks) {
     this.sim = sim;
@@ -57,6 +70,21 @@ export class BuildPanel {
 
   mount(container: HTMLElement): void {
     this.modal.mount(container);
+
+    // §48: abas EXPAND / INTERIOR
+    this.modeTabs = el("div", "build-mode-tabs");
+    const expandTab = button(strings.v03.buildTabs.expand, "btn btn-chip mode-tab");
+    expandTab.addEventListener("click", () => this.setMode("expand"));
+    const interiorTab = button(strings.v03.buildTabs.interior, "btn btn-chip mode-tab");
+    interiorTab.addEventListener("click", () => this.setMode("interior"));
+    this.modeTabs.append(expandTab, interiorTab);
+    this.expandTab = expandTab;
+    this.interiorTab = interiorTab;
+    this.modal.body.appendChild(this.modeTabs);
+
+    // EXPAND: construir sala (ghost no mundo) + ampliar hotel + melhorar salas
+    this.expandSection = el("section", "build-expand-section");
+    this.modal.body.appendChild(this.expandSection);
 
     this.roomStep = el("section", "build-room-section");
     this.roomStep.appendChild(el("h3", "card-section-title", strings.build.chooseRoom));
@@ -86,23 +114,24 @@ export class BuildPanel {
       // com o estado após escolher); sem sala, começa expandido no passo 1.
       this.roomsExpanded = this.buildRoomId === null;
       this.slotsExpanded = true;
-      this.roomsKey = "";
-      this.slotsKey = "";
-      this.catalogKey = "";
-      this.modal.open({
-        title: strings.build.title,
-        icon: icons.hammer,
-        subtitle: strings.build.wallet(money(this.sim.money)),
-        subtitleIcon: icons.coin,
-        width: 700,
-        onClose: () => {
-          // Sair do modal encerra o modo construção na cena.
-          this.hooks.setBuildRoom(null);
-          this.hooks.closeTab("build");
-        }
-      });
-      this.modal.body.scrollTop = 0;
-      this.refresh();
+      this.key.reset();
+      this.expandKey.reset();
+      this.setMode("interior");
+      this.modal.openPanel(
+        {
+          title: strings.build.title,
+          icon: icons.hammer,
+          subtitle: strings.build.wallet(money(this.sim.money)),
+          subtitleIcon: icons.coin,
+          width: 700,
+          onClose: () => {
+            // Sair do modal encerra o modo construção na cena.
+            this.hooks.setBuildRoom(null);
+            this.hooks.closeTab("build");
+          }
+        },
+        () => this.refresh()
+      );
       // Entra em modo construção na cena com a sala atual (se houver).
       this.hooks.setBuildRoom(this.buildRoomId);
     } else {
@@ -111,26 +140,36 @@ export class BuildPanel {
   }
 
   /** Pré-seleciona uma sala (fluxo "Editar sala" / clique na cena). */
-  selectRoom(roomId: RoomId): void {
+  selectRoom(roomId: RoomInstanceId): void {
     this.setRoom(roomId, null);
   }
 
   /** Seleciona sala + espaço direto (clicou num slot na cena Phaser). */
-  selectSlot(roomId: RoomId, slotId: string): void {
+  selectSlot(roomId: RoomInstanceId, slotId: string): void {
     this.setRoom(roomId, slotId);
     this.slotsExpanded = false;
-    this.slotsKey = "";
-    this.catalogKey = "";
     this.renderNow();
   }
 
   /** Sala atualmente em modo construção (null = nenhuma). */
-  get currentRoomId(): RoomId | null {
+  get currentRoomId(): RoomInstanceId | null {
     return this.buildRoomId;
+  }
+
+  /** Modal aberto? (§24 — painel invisível não faz trabalho de refresh.) */
+  isVisible(): boolean {
+    return this.modal.isOpen;
   }
 
   refresh(): void {
     if (!this.modal.isOpen) return;
+    if (this.mode === "expand") {
+      this.refreshExpand();
+      return;
+    }
+    // §24: gate único (carteira + estado dos três passos). Entre interações o
+    // tick custa uma comparação de string.
+    if (!this.key.changed(this.panelSignature())) return;
     this.modal.setSubtitle(strings.build.wallet(money(this.sim.money)), icons.coin);
     this.refreshRooms();
     this.refreshSlots();
@@ -138,25 +177,167 @@ export class BuildPanel {
     this.modal.noteContentChanged();
   }
 
+  /** Conteúdo EXATO do que o modal exibe — a dirty-key dos três passos + chrome. */
+  private panelSignature(): string {
+    const room = this.currentRoom();
+    return signature(
+      Math.round(this.sim.money),
+      this.sim.rooms.map(r => `${r.id}:${r.unlocked}:${r.furniture.length}`).join("|"),
+      this.buildRoomId,
+      !this.roomsExpanded && room !== undefined ? "c" : "o",
+      this.buildSlotId,
+      !this.slotsExpanded && this.buildSlotId !== null ? "c" : "o",
+      room?.furniture.map(f => `${f.slotId}:${f.definitionId}`).join("|") ?? "",
+      this.sim.reputationLevel()
+    );
+  }
+
+  // --- §48: modo EXPAND -------------------------------------------------------------
+
+  private setMode(mode: "expand" | "interior"): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.expandKey.reset();
+    this.key.reset();
+    this.applyMode();
+    if (mode === "expand") this.refreshExpand();
+    else this.refresh();
+  }
+
+  private applyMode(): void {
+    const expand = this.mode === "expand";
+    this.expandTab?.classList.toggle("active", expand);
+    this.interiorTab?.classList.toggle("active", !expand);
+    this.expandSection.hidden = !expand;
+    this.roomStep.hidden = expand;
+    this.slotSection.hidden = expand || this.buildRoomId === null;
+    this.catalogSection.hidden = expand || this.currentSlot() === undefined;
+    if (expand) {
+      // Sai do modo construção INTERIOR na cena ao entrar em EXPAND.
+      this.hooks.setBuildRoom(null);
+    } else if (this.buildRoomId) {
+      this.hooks.setBuildRoom(this.buildRoomId);
+    }
+  }
+
+  private refreshExpand(): void {
+    this.expandSection.hidden = false;
+    const rep = this.sim.reputationLevel();
+    const wallet = Math.round(this.sim.money);
+    const floors = this.sim.hotelLayout.floorsUnlocked;
+    const levels = this.sim.rooms
+      .filter(r => isProductionRoom(getRoomType(r.typeId)))
+      .map(r => `${r.id}:${r.level}`)
+      .join("|");
+    if (!this.expandKey.changed(signature(wallet, rep, floors, levels))) return;
+
+    clearChildren(this.expandSection);
+
+    // a) Construir sala (ghost no mundo — §49)
+    this.expandSection.appendChild(el("h3", "card-section-title", strings.v03.expandBuild));
+    this.expandSection.appendChild(el("p", "panel-hint", strings.v03.expandBuildHint));
+    const typeList = el("div", "room-choice-grid");
+    for (const typeId of ["private-room", "lounge", "kitchen", "laundry"] as RoomTypeId[]) {
+      const type = getRoomType(typeId);
+      const card = el("article", "expand-type-card");
+      const requirement = instanceUnlockRequirement(type, {
+        ...type,
+        id: typeId,
+        unlocked: false,
+        placement: { floor: 1, column: 0 },
+        level: 1,
+        hygiene: 100,
+        occupantCatId: null,
+        furniture: [],
+        production: []
+      } as never);
+      const repOk = rep >= (requirement?.reputationLevel ?? 1);
+      void 0;
+      card.appendChild(el("h4", "expand-type-name", type.name));
+      card.appendChild(
+        el("span", "expand-type-sub", isProductionRoom(type) ? strings.v03.productiveNote : `${type.footprint.width / 190} células`)
+      );
+      const buildBtn = button(strings.v03.build(money(type.buildCost)), "btn btn-primary btn-small");
+      buildBtn.disabled = !repOk || wallet < type.buildCost;
+      if (!repOk) {
+        card.appendChild(el("p", "unlock-requirement", strings.v03.requiresRep(requirement?.reputationLevel ?? 1)));
+      }
+      buildBtn.addEventListener("click", () => {
+        audio.playSfx("ui-click");
+        // §49: sai do modal e pinta o ghost no mundo (GameApp → cena).
+        this.hooks.startPlacement(typeId);
+      });
+      card.appendChild(buildBtn);
+      typeList.appendChild(card);
+    }
+    this.expandSection.appendChild(typeList);
+
+    // b) Ampliar hotel (§12)
+    this.expandSection.appendChild(el("h3", "card-section-title", strings.v03.expandFloorTitle));
+    if (floors >= balance.construction.maxFloors) {
+      this.expandSection.appendChild(el("p", "panel-hint", strings.v03.expandFloorMax));
+    } else {
+      const cost = balance.construction.floorCost[floors as 2 | 3];
+      const repNeeded = balance.construction.floorRepLevel[floors as 2 | 3];
+      const row = el("div", "expand-floor-row");
+      const info = el("span", "expand-floor-info", strings.v03.expandFloorNext(floors + 1, money(cost)));
+      row.appendChild(info);
+      const floorBtn = button(strings.v03.expandFloorTitle, "btn btn-primary btn-small");
+      floorBtn.disabled = rep < repNeeded || wallet < cost;
+      if (rep < repNeeded) {
+        row.appendChild(el("p", "unlock-requirement", strings.v03.requiresRep(repNeeded)));
+      }
+      floorBtn.addEventListener("click", () =>
+        handleResult(this.sim.expandFloor(), { onSuccess: () => audio.playSfx("purchase") })
+      );
+      row.appendChild(floorBtn);
+      this.expandSection.appendChild(row);
+    }
+
+    // c) Melhorar sala produtiva (§29, §41)
+    this.expandSection.appendChild(el("h3", "card-section-title", strings.v03.upgradeTitle));
+    const productionRooms = this.sim.rooms.filter(r => isProductionRoom(getRoomType(r.typeId)));
+    if (productionRooms.length === 0) {
+      this.expandSection.appendChild(
+        el("p", "panel-hint", "Construa uma Cozinha ou Lavanderia para produzir recursos.")
+      );
+    }
+    for (const room of productionRooms) {
+      const row = el("div", "expand-upgrade-row");
+      const nextLevel = (room.level + 1) as 2 | 3;
+      const maxed = room.level >= 3;
+      row.appendChild(el("span", "expand-upgrade-name", strings.v03.upgradeRow(this.sim.roomName(room.id), room.level)));
+      row.appendChild(el("span", "expand-upgrade-sub", strings.v03.upgradeSlots(balance.production.queueSlotsByLevel[room.level as 1 | 2 | 3])));
+      const upBtn = button(
+        maxed ? strings.v03.upgradeMax : strings.v03.upgradeCost(money(balance.production.upgradeCostByLevel[nextLevel])),
+        "btn btn-secondary btn-small"
+      );
+      upBtn.disabled =
+        maxed ||
+        rep < balance.production.upgradeRepLevel[nextLevel] ||
+        wallet < balance.production.upgradeCostByLevel[nextLevel];
+      upBtn.addEventListener("click", () =>
+        handleResult(this.sim.upgradeRoom(room.id), { onSuccess: () => audio.playSfx("purchase") })
+      );
+      row.appendChild(upBtn);
+      this.expandSection.appendChild(row);
+    }
+    this.modal.noteContentChanged();
+  }
+
   // --- seleção ---------------------------------------------------------------------
 
-  private setRoom(roomId: RoomId, slotId: string | null): void {
+  private setRoom(roomId: RoomInstanceId, slotId: string | null): void {
     const room = this.sim.getRoom(roomId);
     if (!room || !room.unlocked) {
       audio.playSfx("error");
       this.hooks.toast(strings.build.roomLocked, "error");
       return;
     }
-    const changed = roomId !== this.buildRoomId;
     this.buildRoomId = roomId;
     this.buildSlotId = slotId;
     this.roomsExpanded = false; // passo 1 concluído: colapsa em linha-resumo
     this.slotsExpanded = true;
-    if (changed) {
-      this.slotsKey = "";
-      this.catalogKey = "";
-    }
-    this.roomsKey = "";
     this.hooks.setBuildRoom(roomId);
     this.renderNow();
   }
@@ -171,23 +352,28 @@ export class BuildPanel {
     this.renderNow();
   }
 
-  /** Re-render imediato dos passos 2 e 3 (resposta ao clique). */
+  /** Re-render imediato dos passos (resposta ao clique): atualiza TAMBÉM o
+      chrome — renderNow consome a dirty-key, então o subtítulo da carteira
+      sairia stale se esperasse o próximo tick (regressão achada no smoke). */
   private renderNow(): void {
-    this.slotsKey = "";
-    this.catalogKey = "";
+    this.modal.setSubtitle(strings.build.wallet(money(this.sim.money)), icons.coin);
     this.refreshRooms();
     this.refreshSlots();
     this.refreshCatalog();
+    this.key.changed(this.panelSignature());
+    this.modal.noteContentChanged();
   }
 
-  private currentRoom(): RoomState | undefined {
+  private currentRoom(): RoomInstanceState | undefined {
     return this.buildRoomId ? this.sim.getRoom(this.buildRoomId) : undefined;
   }
 
   private currentSlot(): FurnitureSlot | undefined {
     if (!this.buildRoomId || !this.buildSlotId) return undefined;
-    const def = getRoomDefinition(this.buildRoomId);
-    return def.furnitureSlots.find(s => s.id === this.buildSlotId);
+    const room = this.sim.getRoom(this.buildRoomId);
+    if (!room) return undefined;
+    const type = getRoomType(room.typeId);
+    return type.furnitureSlots.find(s => s.id === this.buildSlotId);
   }
 
   // --- 1. salas ---------------------------------------------------------------------
@@ -197,25 +383,18 @@ export class BuildPanel {
     const collapsed = !this.roomsExpanded && room !== undefined;
     this.roomStep.hidden = false;
 
-    const key =
-      this.sim.rooms.map(r => `${r.id}:${r.unlocked}:${r.furniture.length}`).join("|") +
-      `#${this.buildRoomId ?? ""}#${collapsed ? "c" : "o"}`;
-    if (key === this.roomsKey) return;
-    this.roomsKey = key;
-
     clearChildren(this.roomChips);
 
     if (collapsed && room) {
       // Linha-resumo do passo concluído.
-      const def = getRoomDefinition(room.id);
       const summary = el("div", "step-summary");
-      summary.appendChild(el("span", "step-summary-label", def.label));
+      summary.appendChild(el("span", "step-summary-label", this.sim.roomName(room.id)));
       const change = button(strings.build.change, "btn btn-small btn-ghost");
       change.addEventListener("click", () => {
         audio.playSfx("ui-click");
         this.roomsExpanded = true;
-        this.roomsKey = "";
-        this.refreshRooms();
+        this.key.reset();
+        this.refresh();
       });
       summary.appendChild(change);
       this.roomChips.appendChild(summary);
@@ -225,11 +404,10 @@ export class BuildPanel {
     this.roomChips.classList.remove("collapsed");
 
     for (const roomState of this.sim.rooms) {
-      const def = getRoomDefinition(roomState.id);
       const chip = el("button", "room-chip");
       chip.type = "button";
       chip.setAttribute("data-room", roomState.id);
-      chip.appendChild(el("span", "room-chip-name", def.label));
+      chip.appendChild(el("span", "room-chip-name", this.sim.roomName(roomState.id)));
       chip.appendChild(
         el(
           "span",
@@ -263,19 +441,13 @@ export class BuildPanel {
     this.slotSection.hidden = room === undefined || this.buildRoomId === null;
     if (!room || !this.buildRoomId) return;
 
-    const def = getRoomDefinition(this.buildRoomId);
+    const type = getRoomType(room.typeId);
     const collapsed = !this.slotsExpanded && this.buildSlotId !== null;
-
-    const key =
-      room.furniture.map(f => `${f.slotId}:${f.definitionId}`).join("|") +
-      `#${this.buildSlotId ?? ""}#${collapsed ? "c" : "o"}`;
-    if (key === this.slotsKey) return;
-    this.slotsKey = key;
 
     clearChildren(this.slotList);
 
     if (collapsed) {
-      const slot = def.furnitureSlots.find(s => s.id === this.buildSlotId);
+      const slot = type.furnitureSlots.find(s => s.id === this.buildSlotId);
       const summary = el("div", "step-summary");
       summary.appendChild(
         el("span", "step-summary-label", slot ? this.slotLabel(slot.id) : "")
@@ -285,7 +457,8 @@ export class BuildPanel {
         audio.playSfx("ui-click");
         this.slotsExpanded = true;
         this.buildSlotId = null;
-        this.renderNow();
+        this.key.reset();
+        this.refresh();
       });
       summary.appendChild(change);
       this.slotList.appendChild(summary);
@@ -294,12 +467,12 @@ export class BuildPanel {
     }
     this.slotList.classList.remove("collapsed");
 
-    for (const slot of def.furnitureSlots) {
+    for (const slot of type.furnitureSlots) {
       this.slotList.appendChild(this.buildSlotTile(room, slot));
     }
   }
 
-  private buildSlotTile(room: RoomState, slot: FurnitureSlot): HTMLElement {
+  private buildSlotTile(room: RoomInstanceState, slot: FurnitureSlot): HTMLElement {
     const instance = room.furniture.find(f => f.slotId === slot.id);
     const selected = slot.id === this.buildSlotId;
 
@@ -324,9 +497,7 @@ export class BuildPanel {
         handleResult(result, {
           onSuccess: () => {
             audio.playSfx("ui-click");
-            this.roomsKey = "";
             this.renderNow();
-            this.refreshRoomChipsIfCollapsed();
           },
           successMessage: strings.build.soldToast(money(refund))
         });
@@ -352,12 +523,6 @@ export class BuildPanel {
     return tile;
   }
 
-  /** Após vender, o resumo de sala pode mostrar contagem velha. */
-  private refreshRoomChipsIfCollapsed(): void {
-    this.roomsKey = "";
-    this.refreshRooms();
-  }
-
   private slotLabel(slotId: string): string {
     // "floor-c" → "Espaço C"; "wall-a" → "Parede A" (texto em strings.ts).
     const [type, suffix] = slotId.split("-");
@@ -376,12 +541,6 @@ export class BuildPanel {
     this.catalogSection.hidden = slot === undefined;
     if (!room || !slot || !this.buildRoomId) return;
 
-    const key =
-      `${this.buildRoomId}:${slot.id}:${room.furniture.length}:${this.sim.reputationLevel()}` +
-      `:${Math.round(this.sim.money / 10)}`;
-    if (key === this.catalogKey) return;
-    this.catalogKey = key;
-
     clearChildren(this.catalogList);
     const catalog = furnitureList
       .filter(f => slot.accepts.includes(f.category))
@@ -398,7 +557,7 @@ export class BuildPanel {
 
   private buildCatalogItem(
     furnDef: FurnitureDefinition,
-    roomId: RoomId,
+    roomId: RoomInstanceId,
     slotId: string
   ): HTMLElement {
     const level = this.sim.reputationLevel();
@@ -445,13 +604,12 @@ export class BuildPanel {
     return card;
   }
 
-  private buy(roomId: RoomId, slotId: string, furnDef: FurnitureDefinition): void {
+  private buy(roomId: RoomInstanceId, slotId: string, furnDef: FurnitureDefinition): void {
     const result = this.sim.placeFurniture(roomId, slotId, furnDef.id);
     handleResult(result, {
       onSuccess: () => {
         audio.playSfx("purchase");
         this.buildSlotId = null;
-        this.roomsKey = "";
         this.slotsExpanded = true; // venda/compra concluída: reabre o passo 2
         this.renderNow();
       },

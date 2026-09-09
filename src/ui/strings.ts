@@ -53,7 +53,22 @@ const reasons: Record<CommandReason, string> = {
   "no-unlock-needed": "Esta sala já está aberta.",
   "reputation-too-low": "Reputação insuficiente para isso.",
   "already-hired": "O zelador já foi contratado.",
-  "not-food": "Este móvel não é uma tigela."
+  "not-food": "Este móvel não é uma tigela.",
+  "type-not-found": "Tipo de sala desconhecido.",
+  "placement-invalid": "Não há espaço no hotel para esta sala aqui.",
+  "placement-collision": "Já existe uma sala nesta área.",
+  "floor-locked": "Este andar ainda está bloqueado.",
+  "queue-full": "A fila de produção desta sala está cheia.",
+  "storage-full": "O armazenamento deste recurso está cheio.",
+  "unknown-recipe": "Receita desconhecida.",
+  "not-productive": "Esta sala não produz este recurso.",
+  "production-active": "A sala tem produção na fila — cole ou demola depois.",
+  "floor-max": "Todos os andares já foram desbloqueados.",
+  "upgrade-max": "Esta sala já está no nível máximo.",
+  "no-request": "Este gato não tem pedido para atender.",
+  "request-fulfilled": "O pedido deste gato já foi atendido.",
+  "request-missing-resource": "Falta recurso no armazenamento para o pedido.",
+  "request-missing-furniture": "O quarto do gato não tem o móvel do pedido."
 };
 
 export const strings = {
@@ -284,6 +299,7 @@ export const strings = {
     needsSummary: (hunger: number, energy: number, fun: number, stress: number): string =>
       `fome ${hunger} · energia ${energy} · diversão ${fun} · stress ${stress}`,
     economy: "Economia",
+    saveStatus: "SAVE STATUS",
     selectedCat: "Gato selecionado",
     noCatSelected: "Nenhum gato selecionado",
     needs: "Needs (0–100)",
@@ -341,9 +357,78 @@ export const strings = {
   },
 
   // --- save -----------------------------------------------------------------------------------
+  // --- v0.3 — Growing Hotel ----------------------------------------------------
+  v03: {
+    buildTabs: { expand: "Expandir", interior: "Interior" },
+    expandBuild: "Construir sala",
+    expandBuildHint: "Escolha o tipo e toque num destaque no prédio.",
+    expandFloorTitle: "Ampliar hotel",
+    expandFloorNext: (floor: number, cost: string): string =>
+      `Desbloquear o andar ${floor} · ${cost}`,
+    expandFloorMax: "Todos os andares já foram desbloqueados.",
+    upgradeTitle: "Melhorar sala produtiva",
+    upgradeRow: (name: string, level: number): string => `${name} · Nível ${level}`,
+    upgradeSlots: (slots: number): string => `${slots} espaços na fila`,
+    upgradeCost: (cost: string): string => `Melhorar · ${cost}`,
+    upgradeMax: "Nível máximo",
+    productiveNote: "Sala produtiva — produz recursos para o hotel.",
+    build: (cost: string): string => `Construir · ${cost}`,
+    requiresRep: (level: number): string => `Requer reputação nível ${level}`,
+    productionTitle: "Produção",
+    productionEmpty: "Nada na fila — inicie uma produção.",
+    productionReady: "Pronto para coletar!",
+    productionRunning: (recipe: string, pct: number): string =>
+      `${recipe} — ${pct}%`,
+    productionSlots: (used: number, total: number): string =>
+      `Fila: ${used}/${total}`,
+    startMeal: "Produzir Refeição",
+    startLinen: "Produzir Lençol",
+    collect: "Coletar",
+    collectedToast: (amount: number, label: string): string =>
+      `+${amount} ${label} coletado${amount > 1 ? "s" : ""}!`,
+    readyToast: (room: string): string => `Produção pronta na ${room}!`,
+    upgradedToast: (room: string, level: number): string =>
+      `${room} agora é nível ${level}!`,
+    floorExpandedToast: (floor: number): string =>
+      `Andar ${floor} desbloqueado! Construa nele no menu Construir.`,
+    inventoryMeals: "Refeições",
+    inventoryLinens: "Lençóis",
+    reservationsTitle: "Reservas",
+    reservationsEmpty: "Nenhuma reserva futura — mais hóspedes aparecem a cada dia.",
+    reservationArrives: (eta: number, day: number): string =>
+      eta === day + 1 ? "Chega: amanhã" : `Chega: dia ${eta}`,
+    requestLabel: "Pedido",
+    requestFulfilled: "✓ Atendido",
+    requestAttend: "Atender",
+    requestAttendingToast: (cat: string, bonus: string): string =>
+      `Pedido de ${cat} atendido! +${bonus}`,
+    debugFinishProduction: "Concluir produção",
+    debugFillInventory: "Encher armazenamento",
+    debugAddMeal: "+1 Refeição",
+    debugAddLinen: "+1 Lençol",
+    debugExpandFloor: "Expandir andar (grátis)",
+    debugSpawnReservation: "Gerar reserva",
+    debugBuildFree: "Sala grátis (cozinha)"
+  },
   save: {
     corruptToast: "O save estava corrompido — um novo jogo foi iniciado.",
-    savedDebug: "Jogo salvo."
+    savedDebug: "Jogo salvo.",
+    status: {
+      saved: "✓ Salvo",
+      "storage-unavailable": "⚠ Storage indisponível",
+      "quota-exceeded": "⚠ Cota excedida",
+      "validation-failure": "⚠ Falha de validação do save",
+      idle: "—"
+    }
+  },
+
+  // --- mobile (§22: fallback de orientação) ------------------------------------------------------
+  // O overlay vive no index.html (revelado só por CSS, sem JS); o GameApp usa
+  // estes textos como fonte canônica. O HTML estático traz o mesmo texto como
+  // fallback de primeiro paint / sem JS.
+  mobile: {
+    rotateTitle: "Gire o dispositivo",
+    rotateHint: "O Cat Hotel rende mais na horizontal. Vire o celular e siga cuidando dos hóspedes."
   },
 
   // --- mensagens de erro (Result.reason → PT-BR) --------------------------------------------------
