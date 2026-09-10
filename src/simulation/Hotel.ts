@@ -1,16 +1,15 @@
 // Hotel: registro de instâncias de sala + reservas de pontos de interação
 // (TDD §29, §47, §49 — Foundation v0.2). O Map é o mecanismo primário de
 // lookup; layout.rooms é a lista salvável (mesma ordem para views/save).
+// A validação de POSICIONAMENTO (colisão/grid) vive em simulation/placement.ts
+// — regra única usada por buildRoom e pelos ghosts da view.
 
 import type {
   FurnitureInstance,
   HotelLayoutState,
   RoomInstanceId,
-  RoomInstanceState,
-  RoomTypeId
+  RoomInstanceState
 } from "../types/game";
-import { hotelGeometry } from "../world/hotelGeometry";
-import { findRoomType } from "../data/roomTypes";
 
 interface Reservation {
   catId: string;
@@ -79,32 +78,6 @@ export class Hotel {
     return null;
   }
 
-  /**
-   * Colisão de placement no grid: mesmo andar E sobreposição de colunas
-   * (footprint em colunas de hotelGeometry.cellWidth).
-   */
-  placementCollides(
-    typeId: RoomTypeId,
-    placement: { floor: number; column: number },
-    ignoreId?: RoomInstanceId
-  ): boolean {
-    const type = findRoomType(typeId);
-    if (!type) return false;
-    const widthColumns = type.footprint.width / hotelGeometry.cellWidth;
-    for (const room of this.layout.rooms) {
-      if (room.id === ignoreId) continue;
-      if (room.placement.floor !== placement.floor) continue;
-      const otherType = findRoomType(room.typeId);
-      if (!otherType) continue;
-      const otherColumns = otherType.footprint.width / hotelGeometry.cellWidth;
-      const overlap =
-        placement.column < room.placement.column + otherColumns &&
-        room.placement.column < placement.column + widthColumns;
-      if (overlap) return true;
-    }
-    return false;
-  }
-
   // --- reservas de pontos de interação (TDD §29) -------------------------------
 
   isFree(furnitureInstanceId: string): boolean {
@@ -132,7 +105,6 @@ export class Hotel {
       columnsUnlocked: this.layout.columnsUnlocked,
       rooms: this.layout.rooms.map(room => ({
         ...room,
-        unlock: room.unlock ? { ...room.unlock } : undefined,
         placement: { ...room.placement },
         furniture: room.furniture.map(f => ({ ...f })),
         production: room.production.map(j => ({ ...j }))

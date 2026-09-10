@@ -25,8 +25,10 @@ import {
   type ActionContext,
   type ScoredAction
 } from "./CatDecision";
+import { chooseCommonRoomForCat, type CommonRoomCandidate } from "./CommonRoomChoice";
 import type { Hotel } from "./Hotel";
 import { DOOR_ID, planRoute } from "./Navigation";
+import { computeRoomAttributes } from "./Room";
 import { getSlot, slotInteractionPointLocal } from "./Room";
 import { clamp, mulberry32, pick, type Rng } from "./rng";
 
@@ -75,12 +77,19 @@ export interface CatRunnerDeps {
   rng: Rng;
   /** Uso de móvel concluído — a simulação contabiliza em furnitureUsage. */
   onFurnitureUsed: (definitionId: string) => void;
+  /**
+   * Gatos FISICAMENTE presentes numa sala (currentRoomId) — alimenta a
+   * ocupação na escolha da área comum (CommonRoomChoice). Vem da simulação
+   * porque a lista de gatos mora lá (CatRunner não a conhece).
+   */
+  countCatsInRoom: (roomId: RoomInstanceId) => number;
 }
 
 export class CatRunner {
   private readonly hotel: Hotel;
   private readonly rng: Rng;
   private readonly onFurnitureUsed: (definitionId: string) => void;
+  private readonly countCatsInRoom: (roomId: RoomInstanceId) => number;
   /** Timers de decisão por gato (runtime; não são salvos — gatos re-decidem ao carregar). */
   private decisionTimers = new Map<string, number>();
 
@@ -88,6 +97,7 @@ export class CatRunner {
     this.hotel = deps.hotel;
     this.rng = deps.rng;
     this.onFurnitureUsed = deps.onFurnitureUsed;
+    this.countCatsInRoom = deps.countCatsInRoom;
   }
 
   /** Gato recém-checado/carregado decide imediatamente. */
@@ -221,17 +231,30 @@ export class CatRunner {
         return;
       }
       case "visit-common-area": {
-        const common = this.hotel.rooms.find(
-          r => r.unlocked && findRoomType(r.typeId)?.kind === "common"
-        );
-        if (!common) {
+        // REGRA ÚNICA de escolha (CommonRoomChoice): personalidade + atributos
+        // + ocupação + capacidade. Um Lounge novo e bem equipado compete de
+        // igual com o Lounge inicial — nada de "primeira sala comum".
+        const candidates: CommonRoomCandidate[] = [];
+        for (const room of this.hotel.rooms) {
+          if (!room.unlocked) continue;
+          const type = findRoomType(room.typeId);
+          if (type?.kind !== "common") continue;
+          candidates.push({
+            id: room.id,
+            capacity: type.capacity,
+            occupantCount: this.countCatsInRoom(room.id),
+            attributes: computeRoomAttributes(room)
+          });
+        }
+        const target = chooseCommonRoomForCat(cat.personalityId, candidates, this.rng);
+        if (target === null) {
           this.fallbackIdle(cat);
           return;
         }
         // currentRoomId NÃO muda na partida (invariante do movimento): só na
         // chegada. A view anima desde o primeiro frame pela rota de movement.
         this.startTravel(cat, {
-          toRoomId: common.id,
+          toRoomId: target,
           action: "visit-common-area",
           navPointId: DOOR_ID,
           targetLocal: undefined

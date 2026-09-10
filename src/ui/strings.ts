@@ -41,7 +41,6 @@ const reasons: Record<CommandReason, string> = {
   "room-not-found": "Sala não encontrada.",
   "room-locked": "Esta sala ainda está bloqueada.",
   "room-occupied": "Esta sala já tem um hóspede.",
-  "hotel-full": "O hotel está cheio. Aguarde um checkout ou recuse alguém.",
   "slot-not-found": "Espaço não encontrado.",
   "unknown-furniture": "Móvel desconhecido.",
   "slot-incompatible": "Este móvel não cabe neste espaço.",
@@ -49,8 +48,6 @@ const reasons: Record<CommandReason, string> = {
   "slot-occupied": "Já existe um móvel neste espaço.",
   "not-enough-money": "Dinheiro insuficiente.",
   "furniture-not-found": "Móvel não encontrado.",
-  "already-unlocked": "Esta sala já está aberta.",
-  "no-unlock-needed": "Esta sala já está aberta.",
   "reputation-too-low": "Reputação insuficiente para isso.",
   "already-hired": "O zelador já foi contratado.",
   "not-food": "Este móvel não é uma tigela.",
@@ -58,6 +55,7 @@ const reasons: Record<CommandReason, string> = {
   "placement-invalid": "Não há espaço no hotel para esta sala aqui.",
   "placement-collision": "Já existe uma sala nesta área.",
   "floor-locked": "Este andar ainda está bloqueado.",
+  "mvp-room-limit": "Durante o arco MVP o hotel chega a 4 quartos privativos.",
   "queue-full": "A fila de produção desta sala está cheia.",
   "storage-full": "O armazenamento deste recurso está cheio.",
   "unknown-recipe": "Receita desconhecida.",
@@ -82,6 +80,7 @@ export const strings = {
     repLevel: (level: number, rep: number, next: number | null): string =>
       next === null ? `Nível ${level} · Máximo` : `Nível ${level} · ${rep}/${next}`,
     repProgressAria: "Progresso de reputação",
+    repHint: "Checkouts bem avaliados e pedidos atendidos geram reputação — ela desbloqueia móveis, quartos e o zelador.",
     pause: "Pausa",
     pauseAria: "Pausar o jogo",
     speed1: "1×",
@@ -192,12 +191,16 @@ export const strings = {
     reject: "Recusar",
     rejectHint: "Recusar não gera penalidade.",
     chooseRoom: "Escolha um quarto livre:",
-    noFreeRooms: "Nenhum quarto privado livre. Desbloqueie um quarto no menu Hotel.",
+    fitGreat: "Ótimo fit",
+    fitGood: "Bom fit",
+    fitOk: "Razoável",
+    fitPoor: "Fit ruim",
+    noFreeRooms: "Nenhum quarto privado livre. Construa um quarto no menu Construir ou aguarde o checkout.",
     checkedOutTitle: "Checkouts do dia",
     checkoutsEmpty: "Nenhum checkout ainda hoje.",
     checkinToast: (name: string, room: string): string => `${name} se hospedou no ${room}.`,
-    checkoutToast: (name: string, starsText: string, revenue: string): string =>
-      `${name} fez checkout: ${starsText} · +${revenue}`
+    checkoutToast: (name: string, starsText: string, reward: string): string =>
+      `${name} fez checkout: ${starsText} · ${reward}`
   },
 
   // --- painel de sala / hotel (GRD §80) ------------------------------------------
@@ -213,9 +216,6 @@ export const strings = {
     editRoom: "Editar sala",
     clean: "Limpar",
     cleanedToast: "Quarto limpo!",
-    unlock: (cost: string): string => `Desbloquear ${cost}`,
-    unlockRequires: (level: number): string => `Requer reputação nível ${level}`,
-    unlockToast: (room: string): string => `${room} desbloqueado!`,
     bowl: (meals: number, max: number): string => `Tigela: ${meals}/${max} refeições`,
     refill: (cost: string): string => `Reabastecer ${cost}`,
     bowlEmpty: "Tigela vazia!",
@@ -234,6 +234,7 @@ export const strings = {
       service: "Serviço"
     },
     selectRoomHint: "Toque em uma sala para ver os detalhes.",
+    lockedBadge: "Bloqueada",
     caretakerTitle: "Zelador",
     caretakerHired: "Contratado — cuida da limpeza e das tigelas automaticamente.",
     caretakerTask: {
@@ -320,7 +321,6 @@ export const strings = {
     setHunger100: "Fome 100",
     setEnergy0: "Energia 0",
     setFun0: "Diversão 0",
-    unlockAllRooms: "Abrir todas as salas",
     stressTest: "Spawn 20 gatos",
     resetSave: "Resetar save",
     resetConfirm: "Apagar o save e começar um novo jogo?"
@@ -333,12 +333,15 @@ export const strings = {
       "Todo gato precisa comer: no menu Construir, escolha o quarto do hóspede e coloque uma tigela em um espaço livre.",
       "Toque no gato para acompanhar as necessidades dele — bolinhas cheias significam felicidade.",
       "Agora uma cama: no quarto do hóspede, coloque uma cama para ele dormir bem.",
-      "No fim do dia o hóspede faz o checkout e você recebe pagamento e avaliação. Use 2× para adiantar o dia."
+      "No fim do dia o hóspede faz o checkout: fique de olho na satisfação dele até lá."
     ],
     shyCat: "Este gato é tímido. Um esconderijo no quarto dele ajuda a reduzir o stress.",
     stressedCat: (name: string): string =>
       `${name} está estressado. Esconderijos e ambientes calmos ajudam.`,
-    unlockRoom: "Reputação nível 2! Você já pode desbloquear o Quarto 3 no menu Hotel.",
+    // O custo vem da REGRA CANÔNICA (roomBuildQuote) — nunca hard-coded aqui.
+    buildRoom3: (cost: string): string =>
+      `Reputação nível 2! Você já pode construir o Quarto 3 (${cost}) no menu Construir.`,
+    speed2x: "Já viu um dia completo? Use 2× na barra de cima para acelerar os próximos.",
     newFurniture: "Novos móveis desbloqueados no menu Construir — vale conferir!",
     caretaker: "Contrate um zelador no menu Hotel para limpar e reabastecer tigelas sozinho."
   },
@@ -362,7 +365,9 @@ export const strings = {
     buildTabs: { expand: "Expandir", interior: "Interior" },
     expandBuild: "Construir sala",
     expandBuildHint: "Escolha o tipo e toque num destaque no prédio.",
+    privateRoomNumber: (n: number): string => `Será o Quarto ${n} do hotel`,
     expandFloorTitle: "Ampliar hotel",
+    expandFloorPostMvp: "A expansão vertical é o próximo capítulo — conclua o MVP primeiro.",
     expandFloorNext: (floor: number, cost: string): string =>
       `Desbloquear o andar ${floor} · ${cost}`,
     expandFloorMax: "Todos os andares já foram desbloqueados.",
@@ -391,6 +396,7 @@ export const strings = {
       `${room} agora é nível ${level}!`,
     floorExpandedToast: (floor: number): string =>
       `Andar ${floor} desbloqueado! Construa nele no menu Construir.`,
+    roomBuiltToast: (room: string): string => `${room} construída! Toque nela para mobiliar.`,
     inventoryMeals: "Refeições",
     inventoryLinens: "Lençóis",
     reservationsTitle: "Reservas",
@@ -411,7 +417,7 @@ export const strings = {
     debugBuildFree: "Sala grátis (cozinha)"
   },
   save: {
-    corruptToast: "O save estava corrompido — um novo jogo foi iniciado.",
+    incompatibleToast: "Este save é de uma versão antiga — um novo jogo foi iniciado.",
     savedDebug: "Jogo salvo.",
     status: {
       saved: "✓ Salvo",

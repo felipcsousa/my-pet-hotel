@@ -43,7 +43,7 @@ export class RoomInteriorView extends Phaser.GameObjects.Container {
   private readonly clockMinute: Phaser.GameObjects.Graphics | null;
   private lastClockMin = -1;
   private locked = false;
-  // v0.3 §54: sinais de vida das salas produtivas (1-2 por sala, nada além).
+  // : sinais de vida das salas produtivas (1-2 por sala, nada além).
   private readonly steamPuffs: Phaser.GameObjects.Arc[] = [];
   private readonly washerWindow: Phaser.GameObjects.Arc | null = null;
   private readonly readyBadge: Phaser.GameObjects.Container | null = null;
@@ -97,7 +97,7 @@ export class RoomInteriorView extends Phaser.GameObjects.Container {
       this.add(this.drawServiceProps(scene));
     }
 
-    // v0.3 §22-23, §54: props produtivos por TIPO (cozinha/lavanderia)
+    // props produtivos por TIPO (cozinha/lavanderia)
     if (inputs.type.id === "kitchen") {
       const props = this.drawKitchenProps(scene);
       this.add(props.root);
@@ -343,7 +343,7 @@ export class RoomInteriorView extends Phaser.GameObjects.Container {
   }
 
   // ============================================================================
-  // v0.3 §54 — sinais de vida das salas produtivas (1-2 por sala)
+  // sinais de vida das salas produtivas (1-2 por sala)
   // ============================================================================
 
   /**

@@ -33,11 +33,11 @@ function finiteInRange(value: number): boolean {
 }
 
 /**
- * Hotel-alvo: o layout inicial (6 salas em 2 andares × 8 colunas) mais 14
+ * Hotel-alvo: o layout inicial (4 salas em 2 andares × 8 colunas) mais 16
  * instâncias via debugBuildRoom — 8 quartos no andar 2, 4 quartos nas colunas
- * novas (8-15) do andar 1 e 2 áreas nas colunas novas do térreo. Os andares
- * 0-1 nascem cheios em 8 colunas, então o grid é alargado para 16 colunas
- * (mesma técnica do mutante direto de hotelLayout usada em GameSimulation.test).
+ * novas (8-15) do andar 1 e 2 áreas nas colunas novas do térreo, mais as 2
+ * salas produtivas. O grid é alargado para 16/20 colunas (mesma técnica do
+ * mutante direto de hotelLayout usada em GameSimulation.test).
  */
 function buildTargetHotel(): GameSimulation {
   const sim = GameSimulation.newGame(mulberry32(42));
@@ -73,7 +73,8 @@ function buildTargetHotel(): GameSimulation {
   expect(sim.startProduction(kitchenId, "meal").ok).toBe(true);
   expect(sim.startProduction(kitchenId, "meal").ok).toBe(true);
   expect(sim.startProduction(laundryId, "linen").ok).toBe(true);
-  expect(sim.rooms).toHaveLength(22);
+  // 4 salas iniciais + 14 do plano + 2 produtivas.
+  expect(sim.rooms).toHaveLength(20);
   expect(new Set(sim.rooms.map(r => r.placement.floor))).toEqual(new Set([0, 1, 2]));
   return sim;
 }
@@ -92,7 +93,7 @@ function furnishTo(sim: GameSimulation, target: number): void {
   let rotation = 0;
   for (const room of sim.rooms) {
     if (furnitureCount(sim) >= target) break;
-    if (!room.unlocked) continue; // quartos trancados (c/d) não recebem mobília
+    if (!room.unlocked) continue; // nenhum unlocked:false nesta build, mas o guard fica
     const type = getRoomType(room.typeId);
     for (const slot of type.furnitureSlots) {
       if (furnitureCount(sim) >= target) break;

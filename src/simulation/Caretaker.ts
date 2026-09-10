@@ -4,6 +4,7 @@
 import type { CaretakerState, CaretakerTask, RoomInstanceState } from "../types/game";
 import { balance } from "../data/balance";
 import { getFurnitureDefinition } from "../data/furniture";
+import { findRoomType } from "../data/roomTypes";
 
 export function createCaretakerState(): CaretakerState {
   return { hired: false, currentTask: null, taskTimeRemaining: 0 };
@@ -17,6 +18,24 @@ function findBowl(rooms: readonly RoomInstanceState[], predicate: (charge: numbe
         return { kind: "refill-food", roomId: room.id, furnitureInstanceId: instance.id };
       }
     }
+  }
+  return null;
+}
+
+/**
+ * Recarga NORMAL só onde alguém come: sala ocupada ou área comum/serviço.
+ * (Auditoria de economia §8: reabastecer tigela de quarto VAZIO custa cash/
+ * Meal do hotel sem nenhum gato para comer — automação não pode virar
+ * despesa fantasma.) Tarefas CRÍTICAS continuam em qualquer sala.
+ */
+function findServedBowl(rooms: readonly RoomInstanceState[], predicate: (charge: number) => boolean): CaretakerTask | null {
+  for (const room of rooms) {
+    const served =
+      room.occupantCatId !== null ||
+      findRoomType(room.typeId)?.kind !== "private";
+    if (!served) continue;
+    const task = findBowl([room], predicate);
+    if (task) return task;
   }
   return null;
 }
@@ -46,8 +65,8 @@ export function findNextCaretakerTask(rooms: readonly RoomInstanceState[]): Care
   const criticalClean = findDirtyRoom(unlocked, balance.caretakerHygieneCriticalThreshold);
   if (criticalClean) return criticalClean;
 
-  // 3. Food normal (tigela não está cheia — completa a carga).
-  const normalFood = findBowl(unlocked, charge => charge < balance.bowlFoodCharge);
+  // 3. Food normal (tigela não está cheia — completa a carga) onde alguém come.
+  const normalFood = findServedBowl(unlocked, charge => charge < balance.bowlFoodCharge);
   if (normalFood) return normalFood;
 
   // 4. Limpeza normal.

@@ -1,7 +1,7 @@
 // DebugPanel — ferramentas de desenvolvimento (GRD §105-106, TDD §74-76).
 // Mostra números crus (só aqui é permitido — GRD §79), FPS, action scores e
-// comandos de debug. Toggle com tecla D ou botão no HUD; abre automaticamente
-// com ?debug=1 ou em DEV.
+// comandos de debug. SÓ É MONTADO sob o gate explícito do GameApp
+// (debugToolsEnabled: build DEV + ?debug=1) — o jogador normal nunca o vê.
 
 import type { GameSimulation } from "../simulation/GameSimulation";
 import type { ScoredAction } from "../simulation/CatDecision";
@@ -12,7 +12,7 @@ import { button, clearChildren, el, Keyed, signature } from "./dom";
 import { strings } from "./strings";
 
 export interface DebugOptions {
-  /** Abre o painel automaticamente (import.meta.env.DEV ou ?debug=1). */
+  /** Abre o painel automaticamente ao montar (o gate já validou DEV + ?debug=1). */
   autoShow: boolean;
   getFps: () => number;
   /** Status do autosave (§17) — "—" quando o app não informa. */
@@ -94,9 +94,8 @@ export class DebugPanel {
       },
       { label: strings.debug.setEnergy0, run: () => this.setNeedOfSelected("energy", 0) },
       { label: strings.debug.setFun0, run: () => this.setNeedOfSelected("fun", 0) },
-      { label: strings.debug.unlockAllRooms, run: () => this.sim.debugUnlockAllRooms() },
       { label: strings.debug.stressTest, run: () => this.sim.debugStressTestSpawn(20) },
-      // --- v0.3 §64 ---
+      // --- debug: produção e inventário ---
       { label: strings.v03.debugAddMeal, run: () => this.sim.debugAddResource("meal", 1) },
       { label: strings.v03.debugAddLinen, run: () => this.sim.debugAddResource("linen", 1) },
       { label: strings.v03.debugFillInventory, run: () => this.sim.debugFillInventory() },

@@ -912,11 +912,16 @@ class GameApp {
 
   acceptGuest(...): Result;
   rejectGuest(...): Result;
-  buyFurniture(...): Result;
-  placeFurniture(...): Result;
-  unlockRoom(...): Result;
+  placeFurniture(...): Result;   // compra e coloca em uma etapa
+  buildRoom(typeId, floor, column): Result;   // CONSTRUIR: verbo canônico de crescimento
+  demolishRoom(...): Result;
   hireCaretaker(): Result;
 }
+```
+
+Nota (revisão v0.3): `unlockRoom` FOI REMOVIDO — não existem salas bloqueadas
+pré-colocadas; quartos privativos seguem `privateRoomBuildRequirement(count)`
+(data/roomTypes.ts), consultada por simulação e UI.
 ```
 
 UI não modifica state diretamente.
@@ -1148,15 +1153,21 @@ Não precisamos avatar do jogador.
 
 ---
 
-# 64. SAVE
+# 64. SAVE — REVISADO (quebra controlada v0.3)
 
 Usar `localStorage`.
 
 Key:
 
 ```text
-cat-hotel-save-v1
+cat-hotel-save-v4
 ```
+
+QUEBRA CONTROLADA (decisão 2026-09): existe UMA versão (v4). Saves ≤ v3 NÃO
+migram — descreviam o jogo do unlock de placeholders e do cap global de
+hóspedes, que não existem mais. Pré-release, uma quebra limpa vale mais que
+mais uma camada de compatibilidade. Payload antigo permanece intacto no
+storage; o app inicia um novo jogo com toast explicativo.
 
 ---
 
@@ -1167,8 +1178,8 @@ Nunca serializar classes diretamente.
 Criar:
 
 ```ts
-interface SaveGameV1 {
-  version: 1;
+interface SaveGame {
+  version: 4;
   day: number;
   money: number;
   reputation: number;

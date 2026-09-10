@@ -19,6 +19,25 @@ import {
 } from "../src/world/hotelGeometry";
 import type { HotelLayoutState, RoomInstanceState } from "../src/types/game";
 
+/** Layout com os quartos 3/4 CONSTRUÍDOS nas colunas 4 e 6 do andar 1
+    (alvo do arco MVP) — os pousos caem na Sala de Serviço. */
+function layoutWithRooms34(): HotelLayoutState {
+  const layout = createInitialLayout();
+  const built = (id: string, column: number): RoomInstanceState => ({
+    id,
+    typeId: "private-room",
+    unlocked: true,
+    placement: { floor: 1, column },
+    level: 1,
+    hygiene: 100,
+    occupantCatId: null,
+    furniture: [],
+    production: []
+  });
+  layout.rooms = [...layout.rooms, built("quarto-3", 4), built("quarto-4", 6)];
+  return layout;
+}
+
 /** Layout sintético com 3 andares (testes de cadeia de escadas). */
 function threeFloorLayout(): HotelLayoutState {
   const layout = createInitialLayout();
@@ -57,8 +76,8 @@ describe("Navigation — roomAtPoint (bounds por instância)", () => {
     const layout = createInitialLayout();
     expect(roomAtPoint(layout, 210, 150)).toBe("private-room-a");
     expect(roomAtPoint(layout, 600, 150)).toBe("private-room-b");
-    expect(roomAtPoint(layout, 1000, 150)).toBe("private-room-c");
-    expect(roomAtPoint(layout, 1400, 150)).toBe("private-room-d");
+    // colunas 4+ do andar 1 estão livres (quartos 3/4 são CONSTRUÍDOS ali)
+    expect(roomAtPoint(layout, 1000, 150)).toBe(null);
     expect(roomAtPoint(layout, 415, 500)).toBe("common-area-a");
     expect(roomAtPoint(layout, 1200, 500)).toBe("service-area-a");
     expect(roomAtPoint(layout, -50, 150)).toBe(null);
@@ -107,15 +126,15 @@ describe("Navigation — planRoute", () => {
     expect(topIndex).toBe(bottomIndex + 1); // pouso → topo
   });
 
-  it("quartos 3 e 4 pousam na ÁREA DE SERVIÇO; 1 e 2 na ÁREA COMUM", () => {
-    const layout = createInitialLayout();
+  it("quartos 3 e 4 CONSTRUÍDOS (col 4/6) pousam na ÁREA DE SERVIÇO; 1 e 2 na ÁREA COMUM", () => {
+    const layout = layoutWithRooms34();
     for (const id of ["private-room-a", "private-room-b"]) {
       const room = layout.rooms.find(r => r.id === id)!;
       expect(roomAtPoint(layout, stairwayOf(room).bottom.x, stairwayOf(room).bottom.y)).toBe(
         "common-area-a"
       );
     }
-    for (const id of ["private-room-c", "private-room-d"]) {
+    for (const id of ["quarto-3", "quarto-4"]) {
       const room = layout.rooms.find(r => r.id === id)!;
       expect(roomAtPoint(layout, stairwayOf(room).bottom.x, stairwayOf(room).bottom.y)).toBe(
         "service-area-a"
@@ -147,7 +166,7 @@ describe("Navigation — planRoute", () => {
       ["private-room-a", "private-room-a", { x: 60, y: 218 }],
       ["private-room-a", "common-area-a", undefined],
       ["private-room-e", "service-area-a", undefined],
-      ["common-area-a", "private-room-d", undefined]
+      ["common-area-a", "private-room-b", undefined]
     ];
     const max = balance.walkSecondsPerRoomWidth * balance.travel.maxSecondsScale;
     for (const [from, to, target] of cases) {

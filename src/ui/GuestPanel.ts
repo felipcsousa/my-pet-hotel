@@ -5,9 +5,9 @@
 
 import type { GameSimulation } from "../simulation/GameSimulation";
 import type { GuestOffer, RoomInstanceId } from "../types/game";
-import { getPersonality } from "../data/personalities";
-import { balance } from "../data/balance";
+import { getPersonality, personalityRoomPreferences } from "../data/personalities";
 import { audio } from "../audio/AudioService";
+import { computePersonalityFit, computeRoomAttributes, type RoomAttributes } from "../simulation/Room";
 import {
   button,
   catAvatar,
@@ -20,9 +20,43 @@ import {
   type UiHooks
 } from "./dom";
 import { icons } from "./icons";
-import { money, reasonText, stars, strings } from "./strings";
-import { getRequestTemplate } from "../data/requests";
+import { money, stars, strings } from "./strings";
+import { getRequestTemplate, requestBonusSummary } from "../data/requests";
 import { Modal } from "./Modal";
+
+// =============================================================================
+// Fit oferta ↔ quarto — leitura QUALITATIVA da regra canônica
+// =============================================================================
+
+export type FitTone = "great" | "good" | "ok" | "poor";
+
+/**
+ * Traduz o fit canônico (computePersonalityFit, a MESMA fórmula que alimenta
+ * satisfação/stress) para um rótulo curto — ensina a decisão sem números
+ * ("73% de fit" é spreadsheet; "Ótima" é decisão).
+ */
+export function fitBadge(fit: number): { label: string; tone: FitTone } {
+  if (fit >= 70) return { label: strings.guests.fitGreat, tone: "great" };
+  if (fit >= 45) return { label: strings.guests.fitGood, tone: "good" };
+  if (fit >= 25) return { label: strings.guests.fitOk, tone: "ok" };
+  return { label: strings.guests.fitPoor, tone: "poor" };
+}
+
+/** Razão curta do fit: a preferência MAIS forte da personalidade, dita como
+    qualidade do quarto ("Calma", "Conforto", "Diversão"). */
+export function fitReason(personalityId: keyof typeof personalityRoomPreferences): string {
+  const prefs = personalityRoomPreferences[personalityId];
+  const top = (Object.entries(prefs) as Array<[keyof RoomAttributes, number]>).sort(
+    (a, b) => b[1] - a[1]
+  )[0];
+  if (!top || top[1] <= 0) return strings.preferences[personalityId];
+  const byAttr: Record<keyof RoomAttributes, string> = {
+    comfort: strings.room.comfort,
+    fun: strings.room.fun,
+    calm: strings.room.calm
+  };
+  return byAttr[top[0]];
+}
 
 export class GuestPanel {
   private readonly sim: GameSimulation;
@@ -57,7 +91,7 @@ export class GuestPanel {
     this.offersEmpty.appendChild(el("p", "panel-empty", strings.guests.offersEmpty));
     this.modal.body.appendChild(this.offersEmpty);
 
-    // v0.3 §38-39: Reservas — hóspedes futuros (planejamento de produção).
+    // : Reservas — hóspedes futuros (planejamento de produção).
     this.reservationSection = el("section", "reservation-section");
     this.reservationSection.appendChild(el("h3", "card-section-title", strings.v03.reservationsTitle));
     this.modal.body.appendChild(this.reservationSection);
@@ -207,6 +241,20 @@ export class GuestPanel {
       el("span", undefined, `${strings.guests.prefers}: ${strings.preferences[offer.cat.personalityId]}`)
     );
     who.appendChild(prefers);
+    // O pedido aparece NO ACEITE (elo demanda → preparação): a reserva já
+    // avisou 2 dias antes; agora o jogador decide o quarto com o pedido à vista.
+    if (offer.request) {
+      const requestLine = el("div", "guest-prefers");
+      requestLine.appendChild(iconSpan(icons.sparkle, "hud-icon"));
+      requestLine.appendChild(
+        el(
+          "span",
+          undefined,
+          `✦ ${getRequestTemplate(offer.request.templateId).label} · bônus ${requestBonusSummary(offer.request.templateId)}`
+        )
+      );
+      who.appendChild(requestLine);
+    }
     top.appendChild(who);
 
     const pay = el("div", "guest-pay");
@@ -252,16 +300,22 @@ export class GuestPanel {
       chooser.appendChild(el("p", "room-chooser-empty", strings.guests.noFreeRooms));
       return chooser;
     }
-    // Limite de hóspedes simultâneos (balance.maxConcurrentGuests).
-    const occupiedCount = this.sim.occupiedCount();
-    if (occupiedCount >= balance.maxConcurrentGuests) {
-      chooser.appendChild(el("p", "room-chooser-empty", reasonText("hotel-full")));
-      return chooser;
-    }
+    // Capacidade EMERGE dos quartos: sem quarto livre não há para onde ir —
+    // construir mais quartos é o caminho (nenhum cap global de hóspedes).
 
     const grid = el("div", "room-choice-grid");
     for (const room of freeRooms) {
-      const roomBtn = button(this.sim.roomName(room), "btn btn-secondary room-choice");
+      const roomBtn = button("", "btn btn-secondary room-choice");
+      // FIT com a regra canônica da sim (computePersonalityFit) traduzida
+      // para qualitativo — ensina a decisão de acomodação sem números crus.
+      const roomState = this.sim.getRoom(room);
+      const fit = roomState
+        ? computePersonalityFit(offer.cat.personalityId, computeRoomAttributes(roomState))
+        : 0;
+      const badge = fitBadge(fit);
+      roomBtn.appendChild(el("span", "room-choice-name", this.sim.roomName(room)));
+      roomBtn.appendChild(el("span", `room-choice-fit fit-${badge.tone}`, badge.label));
+      roomBtn.title = `${badge.label} · ${fitReason(offer.cat.personalityId)}`;
       roomBtn.addEventListener("click", () => this.acceptInto(offer.id, room));
       grid.appendChild(roomBtn);
     }

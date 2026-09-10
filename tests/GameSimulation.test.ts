@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { GameSimulation } from "../src/simulation/GameSimulation";
 import { findNextCaretakerTask } from "../src/simulation/Caretaker";
-import { calculateRevenue } from "../src/simulation/Economy";
+import { calculateRevenue, quoteOfferPayment } from "../src/simulation/Economy";
 import { balance } from "../src/data/balance";
-import { getRoomType } from "../src/data/roomTypes";
+import { getRoomType, privateRoomBuildRequirement, roomBuildQuote } from "../src/data/roomTypes";
 import { mulberry32 } from "../src/simulation/rng";
 import type { CaretakerTask, RoomInstanceState } from "../src/types/game";
 
@@ -20,7 +20,7 @@ function freePrivateRoom(sim: GameSimulation): RoomInstanceState {
 }
 
 describe("GameSimulation — novo jogo", () => {
-  it("estado inicial: dia 1, $500, 2 ofertas, quartos a/b abertos, c/d trancados", () => {
+  it("estado inicial: dia 1, $500, 2 ofertas e EXATAMENTE 2 quartos privados operacionais", () => {
     const sim = GameSimulation.newGame(rng);
     expect(sim.day).toBe(1);
     expect(sim.money).toBe(balance.startingMoney);
@@ -28,26 +28,29 @@ describe("GameSimulation — novo jogo", () => {
     expect(sim.reputationLevel()).toBe(1);
     expect(sim.guestQueue.length).toBe(2);
     expect(sim.cats.length).toBe(0);
-    expect(sim.getRoom("private-room-a")!.unlocked).toBe(true);
-    expect(sim.getRoom("private-room-b")!.unlocked).toBe(true);
-    expect(sim.getRoom("private-room-c")!.unlocked).toBe(false);
-    expect(sim.getRoom("private-room-d")!.unlocked).toBe(false);
+    // Hotel nasce com 2 quartos privativos e NENHUMA sala bloqueada — o 3º/4º
+    // quarto são CONSTRUÍDOS; não existem placeholders trancados.
+    expect(sim.privateRoomCount()).toBe(2);
+    expect(sim.freePrivateRooms()).toEqual(["private-room-a", "private-room-b"]);
+    for (const room of sim.rooms) expect(room.unlocked).toBe(true);
     expect(sim.getRoom("common-area-a")!.unlocked).toBe(true);
     expect(sim.speed).toBe(1);
   });
 
-  it("ofertas têm pagamento base de $100/dia e estadia 1-3 dias", () => {
+  it("ofertas são precificadas pela regra data-driven (base × estadia + prêmio)", () => {
     const sim = GameSimulation.newGame(rng);
     for (const offer of sim.guestQueue) {
-      expect(offer.basePaymentPerDay).toBe(balance.baseStayValuePerDay);
+      expect(offer.basePaymentPerDay).toBe(
+        quoteOfferPayment(offer.stayDays, offer.cat.personalityId)
+      );
       expect(offer.stayDays).toBeGreaterThanOrEqual(1);
       expect(offer.stayDays).toBeLessThanOrEqual(3);
     }
   });
 
-  it("layout inicial: 6 instâncias no grid 2×12 com cozinha equipada", () => {
+  it("layout inicial: 4 instâncias no grid 2×12 com cozinha equipada", () => {
     const sim = GameSimulation.newGame(rng);
-    expect(sim.rooms).toHaveLength(6);
+    expect(sim.rooms).toHaveLength(4);
     expect(sim.hotelLayout.floorsUnlocked).toBe(2);
     expect(sim.hotelLayout.columnsUnlocked).toBe(12);
     const service = sim.getRoom("service-area-a")!;
@@ -76,12 +79,12 @@ describe("GameSimulation — check-in", () => {
     expect(sim.guestQueue.length).toBe(1);
   });
 
-  it("recusa inválidas: oferta inexistente, sala ocupada, trancada, área comum", () => {
+  it("recusa inválidas: oferta inexistente, sala ocupada, área de serviço", () => {
     const sim = GameSimulation.newGame(rng);
     const offer = sim.guestQueue[0];
     expect(sim.acceptGuest("nope", "private-room-a").ok).toBe(false);
     expect(sim.acceptGuest(offer.id, "common-area-a").ok).toBe(false);
-    expect(sim.acceptGuest(offer.id, "private-room-c").ok).toBe(false);
+    expect(sim.acceptGuest(offer.id, "service-area-a").ok).toBe(false);
 
     sim.acceptGuest(offer.id, "private-room-a");
     const second = sim.guestQueue[0];
@@ -285,31 +288,123 @@ describe("GameSimulation — check-out e fim de dia", () => {
   });
 });
 
-describe("GameSimulation — desbloqueio de salas", () => {
-  it("quarto c exige nível 2 e $450; quarto d exige nível 3 e $900 (override)", () => {
+describe("GameSimulation — progressão de quartos privativos (regra canônica)", () => {
+  it("novo jogo: sem caminho alternativo de unlock — CONSTRUIR é o único verbo", () => {
     const sim = GameSimulation.newGame(rng);
-    expect(sim.unlockRoom("private-room-c").ok).toBe(false); // nível 1
-
-    sim.debugAddReputation(100);
-    expect(sim.reputationLevel()).toBe(2);
-    expect(sim.unlockRoom("private-room-c").ok).toBe(true);
-    expect(sim.money).toBe(balance.startingMoney - 450);
-    expect(sim.getRoom("private-room-c")!.unlocked).toBe(true);
-
-    sim.debugAddReputation(150); // 250 → nível 3
-    expect(sim.unlockRoom("private-room-d").ok).toBe(false); // dinheiro insuficiente (50 < 900)
-    sim.debugAddMoney(1000);
-    expect(sim.unlockRoom("private-room-d").ok).toBe(true);
-    expect(sim.money).toBe(50 + 1000 - 900);
-    expect(sim.getRoom("private-room-d")!.unlocked).toBe(true);
+    // Todos os quartos já nascem operacionais: não existe o que "desbloquear".
+    for (const room of sim.rooms) expect(room.unlocked).toBe(true);
+    // O comando unlockRoom foi REMOVIDO da simulação (não há como contornar).
+    expect(
+      (sim as unknown as Record<string, unknown>)["unlockRoom"]
+    ).toBeUndefined();
+    // A regra canônica responde por 2 quartos: o 3º exige L2 e $450.
+    expect(privateRoomBuildRequirement(2)).toEqual({
+      buildable: true,
+      requirement: { reputationLevel: 2, cost: 450 }
+    });
   });
 
-  it("unlock sem dinheiro falha", () => {
+  it("jogador L1 NÃO pode construir o 3º quarto antes do requisito", () => {
     const sim = GameSimulation.newGame(rng);
-    sim.debugAddReputation(250);
-    expect(sim.unlockRoom("private-room-d").ok).toBe(false);
-    expect(sim.getRoom("private-room-d")!.unlocked).toBe(false);
-    expect(sim.money).toBe(balance.startingMoney);
+    sim.debugAddMoney(1000); // dinheiro sobra; reputação nível 1 é o bloqueio
+    // Colunas 4-5 do andar 1 estão livres no layout inicial.
+    expect(sim.buildRoom("private-room", 1, 4)).toEqual({
+      ok: false,
+      reason: "reputation-too-low"
+    });
+    expect(sim.privateRoomCount()).toBe(2);
+    expect(sim.money).toBe(balance.startingMoney + 1000);
+  });
+
+  it("L2 + $450 constrói o 3º quarto e a capacidade real vira 3 hóspedes", () => {
+    const sim = GameSimulation.newGame(rng);
+    sim.debugAddReputation(100); // nível 2
+    sim.debugAddMoney(1000);
+    const moneyBefore = sim.money;
+    expect(sim.buildRoom("private-room", 1, 4)).toEqual({ ok: true });
+    expect(sim.money).toBe(moneyBefore - 450);
+    expect(sim.privateRoomCount()).toBe(3);
+
+    // A sala construída é o "Quarto 3" (numeração por ordem de placement).
+    const builtId = sim.rooms.find(r => r.id.startsWith("inst-"))!.id;
+    expect(sim.roomName(builtId)).toBe("Quarto 3");
+
+    // Capacidade EMERGE dos quartos: 3 quartos = 3 hóspedes simultâneos,
+    // sem cap global no acceptGuest. (Uma oferta extra: o jogo novo tem só 2.)
+    sim.debugSpawnGuest();
+    for (const roomId of ["private-room-a", "private-room-b", builtId]) {
+      const offer = sim.guestQueue[0];
+      expect(sim.acceptGuest(offer.id, roomId)).toEqual({ ok: true });
+    }
+    expect(sim.occupiedCount()).toBe(3);
+    expect(sim.freePrivateRooms()).toEqual([]);
+  });
+
+  it("4º quarto segue o requisito L3/$900; o 5º é bloqueado durante o MVP", () => {
+    const sim = GameSimulation.newGame(rng);
+    sim.debugAddMoney(10000);
+    sim.debugAddReputation(100); // nível 2
+    expect(sim.buildRoom("private-room", 1, 4)).toEqual({ ok: true }); // 3º
+
+    // O 4º quarto exige nível 3 — ainda em nível 2, falha.
+    expect(sim.buildRoom("private-room", 1, 6)).toEqual({
+      ok: false,
+      reason: "reputation-too-low"
+    });
+    sim.debugAddReputation(150); // 250 → nível 3
+    expect(sim.buildRoom("private-room", 1, 6)).toEqual({ ok: true });
+    expect(sim.privateRoomCount()).toBe(4);
+    expect(sim.money).toBe(balance.startingMoney + 10000 - 450 - 900);
+
+    // 5º quarto: teto do arco MVP — nem com dinheiro e reputação sobrando.
+    expect(sim.buildRoom("private-room", 1, 8)).toEqual({
+      ok: false,
+      reason: "mvp-room-limit"
+    });
+    expect(sim.privateRoomCount()).toBe(4);
+  });
+
+  it("roomBuildQuote: dispatch único entre progressão de privativos e preço fixo dos tipos", () => {
+    // privativo delega para a regra de progressão, por contagem…
+    expect(roomBuildQuote(getRoomType("private-room"), 2)).toEqual({
+      buildable: true,
+      cost: 450,
+      requiredReputationLevel: 2
+    });
+    expect(roomBuildQuote(getRoomType("private-room"), 3)).toEqual({
+      buildable: true,
+      cost: 900,
+      requiredReputationLevel: 3
+    });
+    expect(roomBuildQuote(getRoomType("private-room"), 4)).toEqual({
+      buildable: false,
+      reason: "mvp-room-limit"
+    });
+    // …demais tipos usam buildCost/requiredReputationLevel do próprio tipo.
+    expect(roomBuildQuote(getRoomType("kitchen"), 99)).toEqual({
+      buildable: true,
+      cost: 300,
+      requiredReputationLevel: 1
+    });
+    expect(roomBuildQuote(getRoomType("laundry"), 0)).toEqual({
+      buildable: true,
+      cost: 350,
+      requiredReputationLevel: 1
+    });
+  });
+
+  it("demolição do 3º quarto devolve 60% do preço da regra (450 → 270)", () => {
+    const sim = GameSimulation.newGame(rng);
+    sim.debugAddReputation(100);
+    sim.debugAddMoney(1000);
+    expect(sim.buildRoom("private-room", 1, 4)).toEqual({ ok: true });
+    const afterBuild = sim.money;
+    const builtId = sim.rooms.find(r => r.id.startsWith("inst-"))!.id;
+    expect(sim.demolishRoom(builtId)).toEqual({ ok: true });
+    expect(sim.money).toBe(afterBuild + Math.round(450 * balance.construction.demolitionRefundRate));
+    expect(sim.privateRoomCount()).toBe(2);
+    // De volta a 2 quartos, construir de novo custa a regra do 3º quarto.
+    expect(privateRoomBuildRequirement(2).buildable).toBe(true);
   });
 });
 
@@ -362,8 +457,8 @@ describe("Caretaker — prioridade da fila (GRD §72)", () => {
   function bowl(charge: number) {
     return { id: "f1", definitionId: "bowl-simple", slotId: "floor-d", foodCharge: charge };
   }
-  function room(id: string, furniture: ReturnType<typeof bowl>[], hygiene: number) {
-    return { id, typeId: "private-room", unlocked: true, placement: { floor: 1, column: 0 }, level: 1, occupantCatId: null, furniture, hygiene };
+  function room(id: string, furniture: ReturnType<typeof bowl>[], hygiene: number, occupied = false) {
+    return { id, typeId: "private-room", unlocked: true, placement: { floor: 1, column: 0 }, level: 1, occupantCatId: occupied ? "cat-1" : null, furniture, hygiene };
   }
 
   it("food crítico antes de limpeza crítica", () => {
@@ -384,13 +479,22 @@ describe("Caretaker — prioridade da fila (GRD §72)", () => {
     expect(task?.kind).toBe("clean-room");
   });
 
-  it("food normal antes de limpeza normal", () => {
+  it("food normal antes de limpeza normal (sala ocupada — recarga normal só onde alguém come)", () => {
     const rooms = [
-      room("private-room-a", [bowl(2)], 100),
+      room("private-room-a", [bowl(2)], 100, true), // ocupada: recarga normal vale
       room("private-room-b", [], 50)
     ];
     const task = findNextCaretakerTask(rooms as RoomInstanceState[]);
     expect(task?.kind).toBe("refill-food");
+  });
+
+  it("recarga normal pula tigela em quarto VAZIO (nada de despesa fantasma)", () => {
+    const rooms = [
+      room("private-room-a", [bowl(2)], 100, false), // vazia e não-crítica: ignora
+      room("private-room-b", [], 50)
+    ];
+    const task = findNextCaretakerTask(rooms as RoomInstanceState[]);
+    expect(task?.kind).toBe("clean-room");
   });
 
   it("sem tarefas retorna null", () => {
@@ -406,7 +510,10 @@ describe("GameSimulation — conclusão do MVP (GRD §12)", () => {
     sim.subscribe(e => events.push(e));
 
     sim.debugAddReputation(250); // nível 3
-    sim.debugUnlockAllRooms();
+    // Quartos 3 e 4 construídos (debug: sem custo) — arco 2→4 quartos.
+    expect(sim.debugBuildRoom("private-room", 1, 4).ok).toBe(true);
+    expect(sim.debugBuildRoom("private-room", 1, 6).ok).toBe(true);
+    expect(sim.privateRoomCount()).toBe(4);
 
     for (let i = 0; i < 12 && !events.some(e => e.type === "mvp-completed"); i++) {
       for (const offer of [...sim.guestQueue]) {
@@ -549,8 +656,8 @@ describe("GameSimulation — read-models para a UI", () => {
 });
 
 describe("GameSimulation — construir e demolir salas (Foundation)", () => {
-  /** Layout inicial está CHEIO (2 andares × 12 colunas ocupados); testes de
-      construção abrem o 3º andar — também exercita a validação de floor-locked. */
+  /** Layout inicial ocupa 8 colunas dos andares; os testes de construção
+      alargam o grid para exercitar floor-locked também. */
   function simWithThirdFloor(): GameSimulation {
     const sim = GameSimulation.newGame(rng);
     sim.debugSetLayoutBounds(3, 8);
@@ -565,18 +672,20 @@ describe("GameSimulation — construir e demolir salas (Foundation)", () => {
     // coluna negativa e footprint que passa do limite (12 colunas de 190px)
     expect(sim.buildRoom("private-room", 1, -1)).toEqual({ ok: false, reason: "placement-invalid" });
     expect(sim.buildRoom("common-area", 0, 9)).toEqual({ ok: false, reason: "placement-invalid" });
-    // colisão com private-room-a (col 0-1, andar 1)
+    // colisão no andar 1: col 1 sobrepõe room-a (0-1); col 3 sobrepõe room-b (2-3)
     expect(sim.buildRoom("private-room", 1, 1)).toEqual({ ok: false, reason: "placement-collision" });
     expect(sim.buildRoom("private-room", 1, 0)).toEqual({ ok: false, reason: "placement-collision" });
-    expect(sim.buildRoom("private-room", 1, 4)).toEqual({ ok: false, reason: "placement-collision" });
+    expect(sim.buildRoom("private-room", 1, 3)).toEqual({ ok: false, reason: "placement-collision" });
+    // colisão no térreo: common-area em col 3 sobrepõe common-area-a (0-3)
+    expect(sim.buildRoom("common-area", 0, 3)).toEqual({ ok: false, reason: "placement-collision" });
   });
 
-  it("buildRoom cria instância desbloqueada, cobrando o buildCost", () => {
+  it("buildRoom cria instância desbloqueada cobrando o buildCost do tipo (não-privativo)", () => {
     const sim = simWithThirdFloor();
     const moneyBefore = sim.money;
-    const result = sim.buildRoom("private-room", 2, 0); // andar novo, vazio
+    const result = sim.buildRoom("kitchen", 2, 0); // andar novo, vazio
     expect(result.ok).toBe(true);
-    expect(sim.money).toBe(moneyBefore - getRoomType("private-room").buildCost);
+    expect(sim.money).toBe(moneyBefore - 300);
     const built = sim.rooms.find(r => r.id.startsWith("inst-"));
     expect(built).toBeDefined();
     expect(built!.unlocked).toBe(true);
@@ -586,7 +695,7 @@ describe("GameSimulation — construir e demolir salas (Foundation)", () => {
     // sem dinheiro, falha
     const poor = simWithThirdFloor();
     poor.debugAddMoney(-poor.money);
-    expect(poor.buildRoom("private-room", 2, 0).ok).toBe(false);
+    expect(poor.buildRoom("kitchen", 2, 0).ok).toBe(false);
   });
 
   it("demolishRoom recusa sala ocupada ou com gato dentro/casa", () => {
@@ -615,7 +724,7 @@ describe("GameSimulation — construir e demolir salas (Foundation)", () => {
   it("debugBuildRoom não cobra; debugDemolishRoom realoja gatos órfãos", () => {
     const sim = simWithThirdFloor();
     const moneyBefore = sim.money;
-    expect(sim.debugBuildRoom("private-room", 1, 4).ok).toBe(false); // colide com room-c (col 4-5)
+    expect(sim.debugBuildRoom("private-room", 1, 3).ok).toBe(false); // sobrepõe room-b (col 2-3)
     expect(sim.debugBuildRoom("private-room", 2, 6).ok).toBe(true);
     expect(sim.money).toBe(moneyBefore); // sem cobrança
 
@@ -669,6 +778,60 @@ describe("GameSimulation — regressões de save/load", () => {
     expect(restored.acceptGuest(restored.guestQueue[0].id, "private-room-b").ok).toBe(true);
     const newCat = restored.cats.find(c => c.homeRoomId === "private-room-b")!;
     expect(existingIds.has(newCat.id)).toBe(false);
+  });
+});
+
+describe("GameSimulation — Lounge construído recebe visitas (regra única de comum)", () => {
+  it("gato sociável visita o Lounge NOVO quando o Lounge inicial está cheio", () => {
+    // rng variável: queremos um hóspede com afinidade real pela área comum.
+    const sim = GameSimulation.newGame(mulberry32(7));
+    sim.debugAddMoney(2000);
+    expect(sim.buildRoom("lounge", 0, 8)).toEqual({ ok: true });
+    const loungeId = sim.rooms.find(r => r.id.startsWith("inst-"))!.id;
+    // Lounge novo e bem equipado: brinquedos + esconderijo.
+    expect(sim.placeFurniture(loungeId, "floor-a", "toy-ball").ok).toBe(true);
+    expect(sim.placeFurniture(loungeId, "floor-b", "hideout-box").ok).toBe(true);
+
+    // O Lounge inicial enche até a capacidade do tipo (8 gatos).
+    sim.debugStressTestSpawn(8);
+    expect(sim.cats.filter(c => c.currentRoomId === "common-area-a")).toHaveLength(8);
+
+    // Hóspede real com afinidade por área comum.
+    let offer = sim.guestQueue[0];
+    for (let tries = 0; tries < 60; tries++) {
+      const p = offer.cat.personalityId;
+      if (p === "social" || p === "playful") break;
+      sim.rejectGuest(offer.id);
+      sim.debugSpawnGuest();
+      offer = sim.guestQueue[0];
+    }
+    expect(["social", "playful"]).toContain(offer.cat.personalityId);
+    sim.acceptGuest(offer.id, "private-room-a");
+    const catId = sim.cats[sim.cats.length - 1].id;
+    sim.debugSetNeed(catId, "hunger", 0);
+    sim.debugSetNeed(catId, "energy", 100);
+    sim.debugSetNeed(catId, "fun", 100);
+
+    // Decide visitar: o destino é o Lounge CONSTRUÍDO — o inicial está cheio
+    // e a regra canônica (CommonRoomChoice) exclui sala cheia.
+    let visited = false;
+    for (let i = 0; i < 40 && !visited; i++) {
+      sim.update(0.2);
+      const cat = sim.getCat(catId)!;
+      if (cat.currentAction === "visit-common-area" && cat.movement) {
+        expect(cat.movement.toRoomId).toBe(loungeId);
+        visited = true;
+      }
+    }
+    expect(visited).toBe(true);
+
+    // E a visita TERMINA dentro do Lounge construído.
+    let arrived = false;
+    for (let i = 0; i < 200 && !arrived; i++) {
+      sim.update(0.2);
+      if (sim.getCat(catId)!.currentRoomId === loungeId) arrived = true;
+    }
+    expect(arrived).toBe(true);
   });
 });
 

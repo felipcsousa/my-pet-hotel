@@ -120,15 +120,15 @@ describe("Cat — stress derivado (TDD §13-14)", () => {
   });
 });
 
-describe("Cat — satisfação (TDD §15)", () => {
-  it("alvo pondera needs 50%, stress 25%, fit 15% e qualidade 10%", () => {
+describe("Cat — satisfação (TDD §15; pesos revistos na auditoria de economia)", () => {
+  it("alvo pondera needs 45%, stress 25%, fit 25% e qualidade 5%", () => {
     const cat = makeCat("lazy", { hunger: 0, energy: 100, fun: 100, stress: 0 });
     const target = computeSatisfactionTarget(cat, 100, 100);
     expect(target).toBeCloseTo(100, 5);
 
     const worse = makeCat("lazy", { hunger: 50, energy: 50, fun: 50, stress: 50 });
     const target2 = computeSatisfactionTarget(worse, 0, 0);
-    const expected = (100 - 50 + 50 + 50) / 3 * 0.5 + 50 * 0.25;
+    const expected = (100 - 50 + 50 + 50) / 3 * 0.45 + 50 * 0.25;
     expect(target2).toBeCloseTo(expected, 5);
   });
 

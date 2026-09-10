@@ -134,7 +134,7 @@ export interface CatState {
   basePaymentPerDay: number;
   /** Índice de "novidade" dos objetos já usados (curious). */
   usedFurnitureIds: string[];
-  /** Pedido opcional do hóspede (GRD v0.3 §36-37) — bônus, nunca exigência. */
+  /** Pedido opcional do hóspede () — bônus, nunca exigência. */
   request: CatRequest | null;
 }
 
@@ -147,7 +147,7 @@ export type ResourceId = "meal" | "linen";
 export type RequestTemplateId = "fresh-bedding" | "room-service" | "cozy-hideout";
 
 /**
- * Job de produção (GRD v0.3 §28): progresso em SEGUNDOS-DE-JOGO, serializável —
+ * Job de produção (): progresso em SEGUNDOS-DE-JOGO, serializável —
  * nunca um timer real. Avança apenas em update(); pause/velocidade valem aqui.
  */
 export interface ProductionJob {
@@ -163,7 +163,7 @@ export interface CatRequest {
   fulfilled: boolean;
 }
 
-/** Hóspede futuro visível no painel de Reservas (GRD v0.3 §38-39). */
+/** Hóspede futuro visível no painel de Reservas (). */
 export interface FutureReservation {
   id: string;
   seed: CatSeed;
@@ -246,7 +246,7 @@ export interface NavigationPoint {
   y: number;
 }
 
-/** Requisito para desbloquear/construir um tipo (ou instância, via override). */
+/** Requisito de reputação + custo para CONSTRUIR a próxima sala. */
 export interface UnlockRequirement {
   reputationLevel: number;
   cost: number;
@@ -259,21 +259,30 @@ export interface UnlockRequirement {
  */
 export interface RoomTypeDefinition {
   id: RoomTypeId;
-  /** "Quarto Privativo", "Área Comum", "Área de Serviço". */
+  /** "Quarto Privativo", "Lounge", "Sala de Serviço". */
   name: string;
   kind: "private" | "common" | "service";
   /** Tamanho no mundo (px). 190px = 1 coluna; alturas = banda do andar. */
   footprint: { width: number; height: number };
-  /** private: 1; common/service: 8. */
+  /**
+   * Gatos que a sala comporta. Para `private` a regra é ESTRUTURAL
+   * (occupantCatId único — 1 quarto = 1 gato); para `common` é lida pela
+   * escolha de sala (simulation/CommonRoomChoice.ts): sala cheia não atrai.
+   * `service` usa 0 (nenhuma visita planejada a essas salas).
+   */
   capacity: number;
   /** Slots de mobília em coordenadas LOCAIS. */
   furnitureSlots: FurnitureSlot[];
   /** Nav points em coordenadas LOCAIS. */
   navigationPoints: NavigationPoint[];
-  /** Custo de construção (buildRoom). */
-  buildCost: number;
-  /** Requisito padrão de desbloqueio (instâncias podem sobrepor via unlock). */
-  unlockRequirement?: UnlockRequirement;
+  /**
+   * Preço de construção para tipos não-privativos. Quartos privativos NÃO têm
+   * preço aqui: custo/requisito vêm da regra canônica de progressão
+   * (privateRoomBuildRequirement) e dependem de quantos quartos já existem.
+   */
+  buildCost?: number;
+  /** Nível de reputação mínimo para construir (tipos não-privativos). */
+  requiredReputationLevel?: number;
   /** Conector vertical (quartos privativos): topo da escada em x local + corrida. */
   stair?: { topLocalX: number; run: number };
 }
@@ -283,8 +292,6 @@ export interface RoomInstanceState {
   id: RoomInstanceId;
   typeId: RoomTypeId;
   unlocked: boolean;
-  /** Override por instância (room-4 custa 900/L3 no layout atual); cai para type.unlockRequirement. */
-  unlock?: UnlockRequirement;
   placement: { floor: number; column: number };
   /** Nível da sala (1 — expansão futura). */
   level: number;
@@ -386,7 +393,6 @@ export type CommandReason =
   | "room-not-found"
   | "room-locked"
   | "room-occupied"
-  | "hotel-full"
   | "slot-not-found"
   | "unknown-furniture"
   | "slot-incompatible"
@@ -394,8 +400,6 @@ export type CommandReason =
   | "slot-occupied"
   | "not-enough-money"
   | "furniture-not-found"
-  | "already-unlocked"
-  | "no-unlock-needed"
   | "reputation-too-low"
   | "already-hired"
   | "not-food"
@@ -403,6 +407,7 @@ export type CommandReason =
   | "placement-invalid"
   | "placement-collision"
   | "floor-locked"
+  | "mvp-room-limit"
   // v0.3 — produção, expansão e pedidos
   | "queue-full"
   | "storage-full"
@@ -430,7 +435,6 @@ export type SimulationEvent =
   | { type: "reputation-changed"; reputation: number }
   | { type: "day-ended"; day: number }
   | { type: "guest-offers-refreshed"; offers: GuestOffer[] }
-  | { type: "room-unlocked"; roomId: RoomInstanceId }
   | { type: "room-built"; roomId: RoomInstanceId }
   | { type: "room-demolished"; roomId: RoomInstanceId }
   | { type: "furniture-placed"; roomId: RoomInstanceId; instance: FurnitureInstance }
@@ -473,7 +477,7 @@ export interface GameViewHandle {
   setSelectedRoom(roomId: RoomInstanceId | null): void;
   /** Liga/desliga o modo construção (exibição dos slots). */
   setBuildMode(build: boolean): void;
-  /** v0.3 §49: modo EXPAND — ghost de construção no mundo para o tipo (null sai). */
+  /** : modo EXPAND — ghost de construção no mundo para o tipo (null sai). */
   setPlacementMode(typeId: RoomTypeId | null): void;
   /** Encerra o Phaser.Game (removeCanvas também remove o <canvas>). */
   destroy(removeCanvas?: boolean): void;

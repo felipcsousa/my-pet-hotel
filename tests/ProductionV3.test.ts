@@ -39,14 +39,12 @@ function productionOf(sim: GameSimulation, typeId: string) {
 }
 
 describe("v0.3 — construção de salas produtivas (GRD §19-23)", () => {
-  it("lounge/kitchen no rep 1; laundry exige rep 2", () => {
+  it("lounge/kitchen/laundry construíveis no rep 1 (auditoria: laundry em L2 nascia morta no arco)", () => {
     const sim = GameSimulation.newGame(mulberry32(1));
     sim.debugSetLayoutBounds(2, 16);
     sim.debugAddMoney(10000);
     expect(sim.buildRoom("lounge", 1, 8).ok).toBe(true);
     expect(sim.buildRoom("kitchen", 1, 11).ok).toBe(true);
-    expect(sim.buildRoom("laundry", 1, 13)).toEqual({ ok: false, reason: "reputation-too-low" });
-    sim.debugAddReputation(120); // nível 2
     expect(sim.buildRoom("laundry", 1, 13).ok).toBe(true);
   });
 
@@ -172,12 +170,12 @@ describe("v0.3 — produção e inventário (GRD §27-33)", () => {
     const kitchenId = roomOf(sim, "kitchen");
     expect(sim.startProduction(kitchenId, "meal").ok).toBe(true);
     expect(sim.demolishRoom(kitchenId)).toEqual({ ok: false, reason: "production-active" });
-    // Conclui e coleta (fila esvazia), então demole: reembolso = 60% de 400.
+    // Conclui e coleta (fila esvazia), então demole: reembolso = 60% de 300.
     sim.debugFinishProduction(kitchenId);
     expect(sim.collectProduction(kitchenId).ok).toBe(true);
     const before = sim.money;
     expect(sim.demolishRoom(kitchenId).ok).toBe(true);
-    expect(sim.money).toBe(before + Math.round(400 * balance.construction.demolitionRefundRate));
+    expect(sim.money).toBe(before + Math.round(300 * balance.construction.demolitionRefundRate));
     void before;
   });
 });

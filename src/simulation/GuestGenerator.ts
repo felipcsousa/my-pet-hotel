@@ -8,6 +8,7 @@ import { balance } from "../data/balance";
 import { catNames, catVisualVariants } from "../data/cats";
 import { personalityList } from "../data/personalities";
 import { personalityRequestMap } from "../data/requests";
+import { quoteOfferPayment } from "./Economy";
 import { pick, type Rng } from "./rng";
 
 /** Escolhe um nome ainda não usado; recicla o pool se esgotar. Marca como usado. */
@@ -34,16 +35,17 @@ export function requestForPersonality(personalityId: CatSeed["personalityId"]): 
 
 export function generateGuestOffer(rng: Rng, usedNames: Set<string>, id: string): GuestOffer {
   const cat = generateCatSeed(rng, usedNames);
+  const stayDays = pick(rng, balance.stayDaysOptions);
   return {
     id,
     cat,
-    stayDays: pick(rng, balance.stayDaysOptions),
-    basePaymentPerDay: balance.baseStayValuePerDay,
+    stayDays,
+    basePaymentPerDay: quoteOfferPayment(stayDays, cat.personalityId),
     request: requestForPersonality(cat.personalityId)
   };
 }
 
-/** Reserva futura ("chegando amanhã") — mesma semente, com dia de chegada. */
+/** Reserva futura ("chegando amanhã") — mesma semente e preço, com dia de chegada. */
 export function generateFutureReservation(
   rng: Rng,
   usedNames: Set<string>,
@@ -51,11 +53,12 @@ export function generateFutureReservation(
   etaDay: number
 ): FutureReservation {
   const seed = generateCatSeed(rng, usedNames);
+  const stayDays = pick(rng, balance.stayDaysOptions);
   return {
     id,
     seed,
-    stayDays: pick(rng, balance.stayDaysOptions),
-    basePaymentPerDay: balance.baseStayValuePerDay,
+    stayDays,
+    basePaymentPerDay: quoteOfferPayment(stayDays, seed.personalityId),
     request: requestForPersonality(seed.personalityId),
     etaDay
   };

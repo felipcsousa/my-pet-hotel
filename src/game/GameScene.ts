@@ -14,17 +14,16 @@ import type {
   FurnitureSlot,
   RoomInstanceId,
   RoomInstanceState,
-  RoomTypeDefinition,
   RoomTypeId,
   RoutePoint
 } from "../types/game";
 import { balance } from "../data/balance";
 import { findRoomType, getRoomType } from "../data/roomTypes";
+import { reasonText } from "../ui/strings";
 import { getSlot } from "../simulation/Room";
+import { placementCandidates } from "../simulation/placement";
 import { resolveRouteNode } from "../simulation/Navigation";
 import {
-  bandHeight,
-  hotelGeometry,
   slabMidY,
   stairwayForRoom,
   worldBoundsForRoom,
@@ -292,8 +291,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * v0.3 §49: modo EXPAND — pinta ghosts válidos no PRÓPRIO prédio; o toque
+   * : modo EXPAND — pinta ghosts válidos no PRÓPRIO prédio; o toque
    * numa célula válida confirma (onBuildPlaced) e sai do modo.
+   * As células vêm da REGRA ÚNICA placementCandidates (simulation/placement.ts)
+   * — a mesma que buildRoom valida; aqui elas só viram retângulos do mundo.
    */
   setPlacementMode(typeId: RoomTypeId | null): void {
     this.placementTypeId = typeId;
@@ -307,25 +308,17 @@ export class GameScene extends Phaser.Scene {
     const layout = this.ctx.simulation.hotelLayout;
     const graphics = this.add.graphics().setDepth(950);
     this.placementGhosts = graphics;
-    for (let floor = 0; floor < layout.floorsUnlocked; floor++) {
-      if (type.footprint.height > bandHeight(floor)) continue;
-      const maxColumn = Math.floor(
-        (layout.columnsUnlocked * hotelGeometry.cellWidth - type.footprint.width) /
-          hotelGeometry.cellWidth
-      );
-      for (let column = 0; column <= maxColumn; column++) {
-        if (this.placementOccupied(type, floor, column)) continue;
-        const bounds = worldBoundsForRoom(type, { floor, column });
-        this.placementCells.push({
-          floor,
-          column,
-          rect: new Phaser.Geom.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
-        });
-        graphics.fillStyle(0x7fa06b, 0.32);
-        graphics.fillRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
-        graphics.lineStyle(3, 0x7fa06b, 0.9);
-        graphics.strokeRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
-      }
+    for (const cell of placementCandidates(layout, typeId)) {
+      const bounds = worldBoundsForRoom(type, cell);
+      this.placementCells.push({
+        floor: cell.floor,
+        column: cell.column,
+        rect: new Phaser.Geom.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
+      });
+      graphics.fillStyle(0x7fa06b, 0.32);
+      graphics.fillRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
+      graphics.lineStyle(3, 0x7fa06b, 0.9);
+      graphics.strokeRoundedRect(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8, 12);
     }
     // §49: o mundo (e a câmera) cresce para INCLUIR os ghosts — sem isso as
     // células além da borda do prédio ficam fora do alcance do jogador.
@@ -339,27 +332,6 @@ export class GameScene extends Phaser.Scene {
       }
       this.growWorldBounds({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
     }
-  }
-
-  /** Réplica GEOMÉTRICA da regra de colisão do buildRoomAt (sem mutar a sim). */
-  private placementOccupied(
-    type: RoomTypeDefinition,
-    floor: number,
-    column: number
-  ): boolean {
-    const widthColumns = type.footprint.width / hotelGeometry.cellWidth;
-    for (const room of this.ctx.simulation.rooms) {
-      if (room.placement.floor !== floor) continue;
-      const otherType = getRoomType(room.typeId);
-      const otherColumns = otherType.footprint.width / hotelGeometry.cellWidth;
-      if (
-        column < room.placement.column + otherColumns &&
-        room.placement.column < column + widthColumns
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   getSelectedCatId(): string | null {
@@ -657,7 +629,9 @@ export class GameScene extends Phaser.Scene {
   private handleClick(pointer: Phaser.Input.Pointer): void {
     const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
-    // v0.3 §49: placement mode consome o clique inteiro.
+    // : placement mode consome o clique inteiro. Toque FORA de todas as
+    // células válidas CANCELA o modo (sair tem que ser tão fácil quanto
+    // entrar — nada de modo preso até acertar uma célula).
     if (this.placementTypeId && this.placementGhosts) {
       for (const cell of this.placementCells) {
         if (cell.rect.contains(world.x, world.y)) {
@@ -667,7 +641,8 @@ export class GameScene extends Phaser.Scene {
           return;
         }
       }
-      return; // célula inválida no modo placement: clique ignorado
+      this.setPlacementMode(null); // cancelar
+      return;
     }
 
     const catHit = this.findCatAt(world.x, world.y);
@@ -687,14 +662,20 @@ export class GameScene extends Phaser.Scene {
 
     for (const [roomId, view] of this.roomSync.views) {
       if (view.containsPoint(world.x, world.y)) {
-        // v0.3 §30: sala produtiva com algo pronto → coleta no toque + FX.
+        // : sala produtiva com algo pronto → coleta no toque. O FX SÓ EXISTE
+        // SE O COMANDO CONSEGUIU (auditoria UX: coleta falha — storage cheio —
+        // não pode ter feedback de sucesso; o motivo vira toast).
         const room = this.ctx.simulation.getRoom(roomId);
         const hasReady = room?.production.some(
           j => j.progressGameSeconds >= j.durationGameSeconds
         );
         if (hasReady && room) {
-          this.ctx.simulation.collectProduction(roomId);
-          this.spawnCollectFx(world.x, world.y);
+          const result = this.ctx.simulation.collectProduction(roomId);
+          if (result.ok) {
+            this.spawnCollectFx(world.x, world.y);
+          } else {
+            this.ctx.onToast?.(reasonText(result.reason), "error");
+          }
           return;
         }
         this.selectedRoomId = roomId;

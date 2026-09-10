@@ -1,10 +1,13 @@
-// initialLayout — as seis instâncias que reproduzem o hotel do MVP no novo
-// grid andar×coluna (Foundation v0.2). Geometria (hotelGeometry):
+// initialLayout — o hotel INICIAL do arco MVP: 2 quartos privativos
+// operacionais + Lounge + Sala de Serviço no grid andar×coluna.
+// NÃO existem quartos bloqueados pré-colocados: o 3º e o 4º quarto são
+// CONSTRUÍDOS pelo jogador (regra canônica privateRoomBuildRequirement em
+// data/roomTypes.ts) — tipicamente nas colunas 4 e 6 do andar 1, cujos
+// pousos de escada (940→1090 · 1320→1470) caem na Sala de Serviço, como
+// projetado. Geometria (hotelGeometry):
 //   private-room = 2 colunas (380px); áreas = 4 colunas (760px)
-//   private-room-a: x 20..400 · b: 400..780 · c: 780..1160 · d: 1160..1540
+//   private-room-a: x 20..400 · b: 400..780
 //   common-area-a:  x 20..780 · service-area-a: x 780..1540
-//   pousos das escadas: a 180→330 (na Área Comum ✓) · b 560→710 ✓
-//                       c 940→1090 (na Área de Serviço ✓) · d 1320→1470 ✓
 
 import type { HotelLayoutState, RoomInstanceState } from "../types/game";
 
@@ -12,8 +15,7 @@ function instance(
   id: string,
   typeId: string,
   floor: number,
-  column: number,
-  extra: Partial<RoomInstanceState> = {}
+  column: number
 ): RoomInstanceState {
   return {
     id,
@@ -24,12 +26,11 @@ function instance(
     hygiene: 100,
     occupantCatId: null,
     furniture: [],
-    production: [],
-    ...extra
+    production: []
   };
 }
 
-/** Hotel inicial: 2 andares, 12 colunas (8 ocupadas + 4 livres p/ v0.3) e as seis salas. */
+/** Hotel inicial: 2 andares, 12 colunas (8 ocupadas + 4 livres) e 4 salas. */
 export function createInitialLayout(): HotelLayoutState {
   return {
     floorsUnlocked: 2,
@@ -37,15 +38,6 @@ export function createInitialLayout(): HotelLayoutState {
     rooms: [
       instance("private-room-a", "private-room", 1, 0),
       instance("private-room-b", "private-room", 1, 2),
-      instance("private-room-c", "private-room", 1, 4, {
-    unlocked: false,
-    unlock: { reputationLevel: 2, cost: 450 }
-  }),
-      // room-4 custa 900 e exige nível 3 — override por instância (o tipo cobra 450/L2).
-      instance("private-room-d", "private-room", 1, 6, {
-        unlocked: false,
-        unlock: { reputationLevel: 3, cost: 900 }
-      }),
       instance("common-area-a", "common-area", 0, 0),
       instance("service-area-a", "service-area", 0, 4)
     ]

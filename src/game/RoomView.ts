@@ -60,7 +60,7 @@ export class RoomView extends Phaser.GameObjects.Container {
     this.interior.setHygiene(state.unlocked, state.hygiene);
     const occupied = new Set(state.furniture.map(f => f.slotId));
     this.overlay.sync(buildMode, locked, occupied);
-    // v0.3 §54: sinais de vida da produção (dirty check dentro do interior).
+    // : sinais de vida da produção (dirty check dentro do interior).
     const running = state.production.filter(
       j => j.progressGameSeconds < j.durationGameSeconds
     ).length;

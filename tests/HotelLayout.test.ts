@@ -1,22 +1,46 @@
 // Hotel + initialLayout — registro de instâncias (Map), placement no grid e
 // lookup dinâmico (getRoom após buildRoom/removeRoom).
+// A validação de placement (colisão/grid/banda) vive em simulation/placement.ts
+// e é testada em Placement.test.ts.
 
 import { describe, expect, it } from "vitest";
 import { Hotel } from "../src/simulation/Hotel";
 import { createInitialLayout } from "../src/simulation/initialLayout";
 import { hotelGeometry, floorTopY, floorWalkY, slabMidY, worldBoundsForRoom } from "../src/world/hotelGeometry";
 import { getRoomType } from "../src/data/roomTypes";
+import type { HotelLayoutState, RoomInstanceState } from "../src/types/game";
 
 function freshHotel(): Hotel {
   return new Hotel(createInitialLayout());
 }
 
+/** Layout com os quartos 3/4 já CONSTRUÍDOS nas colunas 4 e 6 do andar 1
+    (o alvo do arco MVP) — usado para garantir os pousos de escada. */
+function layoutWithRooms34(): HotelLayoutState {
+  const layout = createInitialLayout();
+  const built = (id: string, column: number): RoomInstanceState => ({
+    id,
+    typeId: "private-room",
+    unlocked: true,
+    placement: { floor: 1, column },
+    level: 1,
+    hygiene: 100,
+    occupantCatId: null,
+    furniture: [],
+    production: []
+  });
+  layout.rooms = [...layout.rooms, built("quarto-3", 4), built("quarto-4", 6)];
+  return layout;
+}
+
 describe("initialLayout — geometria do grid", () => {
-  it("constantes do Foundation: 2 andares, 12 colunas, seis salas", () => {
+  it("constantes do MVP: 2 andares, 12 colunas, QUATRO salas (2 quartos + áreas)", () => {
     const layout = createInitialLayout();
     expect(layout.floorsUnlocked).toBe(2);
     expect(layout.columnsUnlocked).toBe(12);
-    expect(layout.rooms).toHaveLength(6);
+    expect(layout.rooms).toHaveLength(4);
+    // Nenhuma sala bloqueada: o 3º/4º quarto são construídos, não desbloqueados.
+    for (const room of layout.rooms) expect(room.unlocked).toBe(true);
   });
 
   it("private = 2 colunas; áreas = 4 colunas; bounds batem com o grid de 190px", () => {
@@ -25,11 +49,9 @@ describe("initialLayout — geometria do grid", () => {
       const room = layout.rooms.find(r => r.id === id)!;
       return worldBoundsForRoom(getRoomType(room.typeId), room.placement);
     };
-    // quartos no andar 1: x 20..400 · 400..780 · 780..1160 · 1160..1540
+    // quartos no andar 1: x 20..400 · 400..780 (colunas 4+ ficam livres p/ construir)
     expect(boundsOf("private-room-a")).toMatchObject({ x: 20, width: 380 });
     expect(boundsOf("private-room-b")).toMatchObject({ x: 400, width: 380 });
-    expect(boundsOf("private-room-c")).toMatchObject({ x: 780, width: 380 });
-    expect(boundsOf("private-room-d")).toMatchObject({ x: 1160, width: 380 });
     // áreas no térreo: comum 20..780, serviço 780..1540
     expect(boundsOf("common-area-a")).toMatchObject({ x: 20, width: 760 });
     expect(boundsOf("service-area-a")).toMatchObject({ x: 780, width: 760 });
@@ -38,21 +60,19 @@ describe("initialLayout — geometria do grid", () => {
     expect(boundsOf("common-area-a").height).toBe(hotelGeometry.groundFloorHeight);
   });
 
-  it("pousos das escadas caem na área certa (a/b na comum; c/d no serviço)", () => {
-    const layout = createInitialLayout();
-    const stairOf = (id: string) => {
+  it("pousos das escadas caem na área certa (1/2 na comum; 3/4 construídos no serviço)", () => {
+    const layout = layoutWithRooms34();
+    const bottomX = (id: string) => {
       const room = layout.rooms.find(r => r.id === id)!;
       const type = getRoomType(room.typeId);
-      return { room, type };
-    };
-    const bottomX = (id: string) => {
-      const { room, type } = stairOf(id);
       return worldBoundsForRoom(type, room.placement).x + type.stair!.topLocalX + type.stair!.run;
     };
     expect(bottomX("private-room-a")).toBe(330);
     expect(bottomX("private-room-b")).toBe(710);
-    expect(bottomX("private-room-c")).toBe(1090);
-    expect(bottomX("private-room-d")).toBe(1470);
+    // Quartos construídos nas colunas 4/6 do andar 1: pousos x 1090 e 1470,
+    // DENTRO da Sala de Serviço (780..1540) — a geometria projetada do arco.
+    expect(bottomX("quarto-3")).toBe(1090);
+    expect(bottomX("quarto-4")).toBe(1470);
   });
 
   it("floorTopY/floorWalkY/slabMidY seguem o contrato do brief", () => {
@@ -70,25 +90,9 @@ describe("Hotel — registro de instâncias", () => {
     const hotel = freshHotel();
     expect(hotel.getRoom("private-room-a")!.typeId).toBe("private-room");
     expect(hotel.getRoom("sala-fantasma")).toBeUndefined();
-    expect(hotel.rooms).toHaveLength(6);
+    expect(hotel.rooms).toHaveLength(4);
     expect(hotel.floorsUnlocked).toBe(2);
     expect(hotel.columnsUnlocked).toBe(12);
-  });
-
-  it("placementCollides: sobreposição de colunas no MESMO andar", () => {
-    const hotel = freshHotel();
-    // private-room-a ocupa col 0-1 do andar 1
-    expect(hotel.placementCollides("private-room", { floor: 1, column: 1 })).toBe(true);
-    expect(hotel.placementCollides("private-room", { floor: 1, column: 0 })).toBe(true);
-    // col 2 é onde está o room-b: colide; col 3.5 fora do grid ainda "cabe" na conta
-    expect(hotel.placementCollides("private-room", { floor: 1, column: 2 })).toBe(true);
-    // andares diferentes nunca colidem
-    expect(hotel.placementCollides("private-room", { floor: 0, column: 0 })).toBe(true); // comum-area-a (0-3)
-    expect(hotel.placementCollides("private-room", { floor: 0, column: 4 })).toBe(true); // service-a (4-7)
-    // ignoreId permite rebuild na mesma pegada
-    expect(
-      hotel.placementCollides("private-room", { floor: 1, column: 0 }, "private-room-a")
-    ).toBe(false);
   });
 
   it("addRoom/removeRoom: lookup dinâmico e limpeza de reservas", () => {
@@ -101,11 +105,11 @@ describe("Hotel — registro de instâncias", () => {
       level: 1,
       hygiene: 100,
       occupantCatId: null,
-    production: [],
+      production: [],
       furniture: [{ id: "furn-99", definitionId: "bed-basic", slotId: "floor-c" }]
     });
     expect(hotel.getRoom("inst-99")).toBeDefined();
-    expect(hotel.rooms).toHaveLength(7);
+    expect(hotel.rooms).toHaveLength(5);
 
     hotel.reserve("furn-99", "cat-1");
     expect(hotel.isFree("furn-99")).toBe(false);

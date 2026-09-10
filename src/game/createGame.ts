@@ -22,8 +22,11 @@ export interface GameViewContext {
   onSlotClicked?: (roomId: RoomInstanceId, slotId: string) => void;
   /** Cena de jogo pronta (mundo montado, views sincronizadas). */
   onSceneReady?: () => void;
-  /** v0.3 §49: jogador confirmou o ghost de construção (célula andar×coluna). */
+  /** : jogador confirmou o ghost de construção (célula andar×coluna). */
   onBuildPlaced?: (typeId: RoomTypeId, floor: number, column: number) => void;
+  /** A cena precisa avisar falhas de comando que acontecem no mundo (ex.:
+      coleta recusada por storage cheio) — o mesmo toast da UI DOM. */
+  onToast?: (message: string, kind?: "success" | "error" | "info") => void;
 }
 
 /**
@@ -65,7 +68,7 @@ export function createGame(container: HTMLElement, ctx: GameViewContext): GameVi
   return {
     setSelectedRoom: (roomId: RoomInstanceId | null) => scene.setSelectedRoom(roomId),
     setBuildMode: (build: boolean) => scene.setBuildMode(build),
-    // v0.3 §49: ghost de construção no mundo (GameScene pinta as células válidas).
+    // : ghost de construção no mundo (GameScene pinta as células válidas).
     setPlacementMode: (typeId: RoomTypeId | null) => scene.setPlacementMode(typeId),
     destroy: (removeCanvas?: boolean) => {
       resizeObserver.disconnect();

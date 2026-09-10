@@ -14,7 +14,8 @@ import { dayClock, strings } from "./strings";
 
 export class HUD {
   private readonly sim: GameSimulation;
-  private readonly onDebugToggle: () => void;
+  /** Toggle do painel de debug — null no jogo normal (sem gate, sem botão). */
+  private readonly onDebugToggle: (() => void) | null;
 
   private moneyEl!: HTMLDivElement;
   private repTextEl!: HTMLDivElement;
@@ -29,12 +30,12 @@ export class HUD {
   private mealValueEl!: HTMLDivElement;
   private linenChipEl!: HTMLDivElement;
   private linenValueEl!: HTMLDivElement;
-  /** HUD tem inventário? (hotel tem sala produtiva) — v0.3 §32. */
+  /** HUD tem inventário? (hotel tem sala produtiva)  */
   private hasProduction = false;
   /** §24: dirty-key dos valores exibidos — igual ⇒ nenhum write no DOM. */
   private key = new Keyed();
 
-  constructor(sim: GameSimulation, onDebugToggle: () => void) {
+  constructor(sim: GameSimulation, onDebugToggle: (() => void) | null) {
     this.sim = sim;
     this.onDebugToggle = onDebugToggle;
   }
@@ -56,8 +57,10 @@ export class HUD {
     moneyChip.appendChild(this.moneyEl);
     root.appendChild(moneyChip);
 
-    // Reputação: "Nível 2 · 130/250" + barra
+    // Reputação: "Nível 2 · 130/180" + barra. O tooltip responde "para que
+    // serve?" sem virar dashboard (auditoria UX, fase 2).
     const repChip = el("div", "hud-chip hud-rep");
+    repChip.title = strings.hud.repHint;
     repChip.appendChild(iconSpan(icons.star));
     const repColumn = el("div", "hud-chip-column");
     this.repTextEl = el("div", "hud-chip-value");
@@ -71,7 +74,7 @@ export class HUD {
     repChip.appendChild(repColumn);
     root.appendChild(repChip);
 
-    // Inventário (v0.3 §32): aparece quando há sala produtiva.
+    // Inventário: aparece quando há sala produtiva.
     this.mealChipEl = this.buildInventoryChip(strings.v03.inventoryMeals);
     this.mealValueEl = this.mealChipEl.querySelector(".hud-chip-value")!;
     this.linenChipEl = this.buildInventoryChip(strings.v03.inventoryLinens);
@@ -117,13 +120,15 @@ export class HUD {
     });
     root.appendChild(this.muteButton);
 
-    // Debug (só ícone — acessível via aria-label)
-    const debugBtn = button("", "btn btn-ghost hud-icon-btn");
-    debugBtn.setAttribute("aria-label", strings.hud.debugAria);
-    debugBtn.title = strings.hud.debug;
-    debugBtn.appendChild(iconSpan(icons.gear));
-    debugBtn.addEventListener("click", () => this.onDebugToggle());
-    root.appendChild(debugBtn);
+    // Debug (só ícone — acessível via aria-label). Só existe com o gate ativo.
+    if (this.onDebugToggle) {
+      const debugBtn = button("", "btn btn-ghost hud-icon-btn");
+      debugBtn.setAttribute("aria-label", strings.hud.debugAria);
+      debugBtn.title = strings.hud.debug;
+      debugBtn.appendChild(iconSpan(icons.gear));
+      debugBtn.addEventListener("click", () => this.onDebugToggle?.());
+      root.appendChild(debugBtn);
+    }
 
     container.appendChild(root);
     this.refresh();

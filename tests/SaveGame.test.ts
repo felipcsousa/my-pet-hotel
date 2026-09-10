@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GameSimulation } from "../src/simulation/GameSimulation";
 import { balance } from "../src/data/balance";
-import { validateInvariantsV3, validateSaveV3 } from "../src/simulation/save/SaveSchemaV3";
+import { validateInvariants, validateSave } from "../src/simulation/save/SaveSchema";
 import { getRoomType } from "../src/data/roomTypes";
 
 const rng = () => 0.5;
@@ -17,7 +17,7 @@ function buildSave() {
   return { sim, save: sim.toSave() };
 }
 
-describe("SaveGame V2 — round-trip (TDD §64-67)", () => {
+describe("SaveGame — round-trip (TDD §64-67)", () => {
   it("preserva day, money, reputation, cats, layout, furniture e caretaker", () => {
     const { sim, save } = buildSave();
     const restored = GameSimulation.fromSave(save);
@@ -44,7 +44,7 @@ describe("SaveGame V2 — round-trip (TDD §64-67)", () => {
   it("toSave→fromSave→toSave reproduz os campos-chave (deep equality)", () => {
     const { save } = buildSave();
     const roundTripped = GameSimulation.fromSave(save).toSave();
-    expect(roundTripped.version).toBe(3);
+    expect(roundTripped.version).toBe(4);
     expect(roundTripped.clock).toEqual(save.clock);
     expect(roundTripped.money).toBe(save.money);
     expect(roundTripped.reputation).toBe(save.reputation);
@@ -90,7 +90,8 @@ describe("SaveGame V2 — round-trip (TDD §64-67)", () => {
   it("preserva estatísticas e mvpCompleted", () => {
     const sim = GameSimulation.newGame(rng);
     sim.debugAddReputation(250);
-    sim.debugUnlockAllRooms();
+    expect(sim.debugBuildRoom("private-room", 1, 4).ok).toBe(true);
+    expect(sim.debugBuildRoom("private-room", 1, 6).ok).toBe(true);
     for (let i = 0; i < 12; i++) {
       for (const offer of [...sim.guestQueue]) {
         const room = sim.rooms.find(
@@ -118,7 +119,7 @@ describe("SaveGame V2 — round-trip (TDD §64-67)", () => {
     expect(() => GameSimulation.fromSave({} as never)).toThrow();
     expect(() => GameSimulation.fromSave(null as never)).toThrow();
     expect(() =>
-      GameSimulation.fromSave({ ...save, version: 1 as unknown as 2 } as never)
+      GameSimulation.fromSave({ ...save, version: 3 as unknown as 4 } as never)
     ).toThrow();
     expect(() => GameSimulation.fromSave({ ...save, cats: "oops" as never })).toThrow();
     expect(() => GameSimulation.fromSave({ ...save, hotelLayout: undefined } as never)).toThrow();
@@ -229,10 +230,10 @@ describe("SaveGame V2 — round-trip (TDD §64-67)", () => {
   });
 });
 
-describe("SaveGame V2 — invariantes (§15)", () => {
+describe("SaveGame — invariantes (§15)", () => {
   it("save válido não produz violações", () => {
     const { save } = buildSave();
-    expect(validateInvariantsV3(validateSaveV3(save))).toEqual([]);
+    expect(validateInvariants(validateSave(save))).toEqual([]);
   });
 
   it("ids duplicados e referências quebradas são rejeitados", () => {
@@ -240,15 +241,15 @@ describe("SaveGame V2 — invariantes (§15)", () => {
 
     const dupCat = JSON.parse(JSON.stringify(save));
     dupCat.cats.push(JSON.parse(JSON.stringify(dupCat.cats[0])));
-    expect(validateInvariantsV3(dupCat).length).toBeGreaterThan(0);
+    expect(validateInvariants(dupCat).length).toBeGreaterThan(0);
 
     const dupRoom = JSON.parse(JSON.stringify(save));
     dupRoom.hotelLayout.rooms.push(JSON.parse(JSON.stringify(dupRoom.hotelLayout.rooms[0])));
-    expect(validateInvariantsV3(dupRoom).length).toBeGreaterThan(0);
+    expect(validateInvariants(dupRoom).length).toBeGreaterThan(0);
 
     const missingHome = JSON.parse(JSON.stringify(save));
     missingHome.cats[0].homeRoomId = "sala-inexistente";
-    expect(validateInvariantsV3(missingHome).some((p: string) => p.includes("homeRoomId"))).toBe(true);
+    expect(validateInvariants(missingHome).some((p: string) => p.includes("homeRoomId"))).toBe(true);
 
     const missingFurnitureDef = JSON.parse(JSON.stringify(save));
     missingFurnitureDef.hotelLayout.rooms[0].furniture.push({
@@ -257,23 +258,23 @@ describe("SaveGame V2 — invariantes (§15)", () => {
       slotId: "floor-c"
     });
     expect(
-      validateInvariantsV3(missingFurnitureDef).some((p: string) => p.includes("definição"))
+      validateInvariants(missingFurnitureDef).some((p: string) => p.includes("definição"))
     ).toBe(true);
 
     const badSlot = JSON.parse(JSON.stringify(save));
     badSlot.hotelLayout.rooms
       .find((r: { id: string }) => r.id === "private-room-a")
       .furniture.push({ id: "furn-y", definitionId: "bowl-simple", slotId: "slot-que-não-existe" });
-    expect(validateInvariantsV3(badSlot).some((p: string) => p.includes("slot inexistente"))).toBe(true);
+    expect(validateInvariants(badSlot).some((p: string) => p.includes("slot inexistente"))).toBe(true);
 
     const dupSlot = JSON.parse(JSON.stringify(save));
     const roomA = dupSlot.hotelLayout.rooms.find((r: { id: string }) => r.id === "common-area-a");
     roomA.furniture.push({ id: "furn-z", definitionId: "toy-mouse", slotId: "floor-1" });
-    expect(validateInvariantsV3(dupSlot).some((p: string) => p.includes("duas vezes"))).toBe(true);
+    expect(validateInvariants(dupSlot).some((p: string) => p.includes("duas vezes"))).toBe(true);
 
     const outOfRange = JSON.parse(JSON.stringify(save));
     outOfRange.cats[0].hunger = 150;
-    expect(validateInvariantsV3(outOfRange).length).toBeGreaterThan(0);
+    expect(validateInvariants(outOfRange).length).toBeGreaterThan(0);
 
     const badProgress = JSON.parse(JSON.stringify(save));
     if (badProgress.cats[0].movement) badProgress.cats[0].movement.progress = 1.5;
@@ -284,6 +285,6 @@ describe("SaveGame V2 — invariantes (§15)", () => {
       progress: 1.5,
       durationSeconds: 3
     };
-    expect(validateInvariantsV3(badProgress).some((p: string) => p.includes("progress"))).toBe(true);
+    expect(validateInvariants(badProgress).some((p: string) => p.includes("progress"))).toBe(true);
   });
 });

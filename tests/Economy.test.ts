@@ -40,19 +40,20 @@ describe("Economy — receita (GRD §62-63)", () => {
 
 describe("Economy — reputação (GRD §66-67)", () => {
   it("ganho por estrela", () => {
-    expect(calculateReputationGain(5)).toBe(25);
-    expect(calculateReputationGain(4)).toBe(15);
-    expect(calculateReputationGain(3)).toBe(8);
-    expect(calculateReputationGain(2)).toBe(2);
+    // Valores da auditoria de economia: arco 8-12 dias exige mais rep/estadia.
+    expect(calculateReputationGain(5)).toBe(30);
+    expect(calculateReputationGain(4)).toBe(18);
+    expect(calculateReputationGain(3)).toBe(12);
+    expect(calculateReputationGain(2)).toBe(3);
     expect(calculateReputationGain(1)).toBe(0);
   });
 
   it("níveis de reputação", () => {
     expect(reputationLevelFor(0)).toBe(1);
-    expect(reputationLevelFor(99)).toBe(1);
-    expect(reputationLevelFor(100)).toBe(2);
-    expect(reputationLevelFor(249)).toBe(2);
-    expect(reputationLevelFor(250)).toBe(3);
+    expect(reputationLevelFor(79)).toBe(1);
+    expect(reputationLevelFor(80)).toBe(2);
+    expect(reputationLevelFor(179)).toBe(2);
+    expect(reputationLevelFor(180)).toBe(3);
     expect(reputationLevelFor(balance.reputationMax)).toBe(3);
   });
 });

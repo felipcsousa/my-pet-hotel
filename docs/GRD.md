@@ -1,9 +1,13 @@
 # CAT HOTEL
 
-## Game Requirements Document — MVP v0.1
+## Game Requirements Document — MVP (rev. v0.3)
 
-**Status:** Pré-produção
+**Status:** Pré-produção → MVP em construção
 **Tipo de documento:** Game Requirements Document
+**Revisionamento:** este documento era o "MVP v0.1". A onda de domínio v0.3
+(**Hotel Builder**) revisou as seções marcadas abaixo — onde houver conflito
+com texto antigo, vale a revisão. O código é a verdade operacional; este doc
+é a direção.
 **Objetivo:** Definir exatamente o que deve ser construído para validar o MVP de Cat Hotel
 **Plataforma de desenvolvimento do MVP:** Browser desktop/mobile
 **Plataformas comerciais futuras:** Android, iOS e Steam
@@ -13,6 +17,73 @@
 **Arte:** 2D storybook/sticker, animação low-frame
 **Orientação:** Landscape
 **Perspectiva:** 2D lateral / dollhouse
+
+---
+
+# 0. REVISÃO v0.3 — HOTEL BUILDER (decisões canônicas atuais)
+
+As decisões abaixo SUBSTITUEM as seções antigas onde conflitarem. Elas são a
+direção canônica única do produto (simulação, UI, dados e testes consultam as
+mesmas regras — `CONTEXT.md` nomeia os seams).
+
+## 0.1 Construir é o único verbo de crescimento
+
+* O hotel é uma **construção física em grid** (andar × coluna, estilo
+  dollhouse/Fallout Shelter) — o jogador constrói salas, não desbloqueia
+  placeholders pré-existentes.
+* **Não existem dois verbos concorrentes.** O antigo fluxo "desbloquear
+  quarto pré-colocado" (§14-15, §68 na redação v0.1) foi REMOVIDO do código
+  (`unlockRoom` não existe mais).
+* Novo jogo: **exatamente 2 quartos privativos operacionais**. O 3º e o 4º
+  quarto são **construídos** pelo jogador.
+* Custo e requisito dependem de QUANTOS quartos privativos já existem — regra
+  canônica única `privateRoomBuildRequirement(count)` (em `data/roomTypes.ts`),
+  consultada pela simulação E pela UI:
+  * 3º quarto: Reputação nível 2, $450;
+  * 4º quarto: Reputação nível 3, $900;
+  * 5º quarto: bloqueado durante o arco MVP (`mvp-room-limit`).
+
+## 0.2 Capacidade nasce dos quartos
+
+* Um quarto privativo acomoda **um gato**. A capacidade do hotel EMERGE dos
+  quartos construídos e livres: 2 quartos = 2 hóspedes; 3 = 3; 4 = 4.
+* **Não existe cap global de hóspedes** (`maxConcurrentGuests` foi removido).
+  "Hotel cheio" significa simplesmente não haver quarto livre.
+* Stress tests/debug spawning (§114) vivem fora desse fluxo, como ferramentas
+  de desenvolvimento.
+
+## 0.3 Áreas comuns construídas funcionam de verdade
+
+* A visita (`visit-common-area`) escolhe a sala comum por uma regra pura e
+  testável — `chooseCommonRoomForCat` (personalidade × atributos da sala ×
+  ocupação atual × capacidade, com jitter leve). Nada de "primeira sala
+  comum": um Lounge novo e bem equipado **atrai gatos**.
+
+## 0.4 Placement tem uma única regra
+
+* A validação de posicionamento (grid, banda do andar, colisão) é UMA função
+  pura (`simulation/placement.ts`) consultada pela simulação (buildRoom) e
+  pela view (ghosts do modo Expandir). A view traduz o veredito em visual;
+  nunca reinventa a regra. Phaser não é source of truth.
+
+## 0.5 Expansão vertical é pós-arco
+
+* A infraestrutura de andares existe e é mantida (rotas, escadas, fachada),
+  mas a expansão para novos andares fica **fora do fluxo do MVP**: a UI só
+  oferece "Ampliar hotel" APÓS a conclusão do MVP. O arco é 2→4 quartos nos
+  2 andares iniciais.
+
+## 0.6 Debug é gateado
+
+* O DebugPanel (cheats) existe só para desenvolvimento: **build DEV + `?debug=1`**
+  na URL. O jogador normal não tem botão de cheats no HUD nem atalho de
+  teclado.
+
+## 0.7 Simulação continua source of truth
+
+* `GameSimulation` fora do Phaser, regras puras/testáveis, tuning em
+  `data/balance.ts`, UI em DOM, sem framework de state management, sem ECS —
+  nada disso mudou na revisão.
 
 ---
 
@@ -157,7 +228,7 @@ O MVP explicitamente NÃO precisa validar:
 * cloud saves;
 * contas;
 * múltiplos hotéis;
-* construção livre;
+* construção livre de paredes/arquitetura (construir SALAS no grid faz parte do MVP — ver §0/§15);
 * múltiplos andares;
 * relações profundas entre gatos;
 * reprodução;
@@ -292,7 +363,7 @@ O objetivo de curto prazo deve ser algo como:
 
 ou:
 
-> Economizar dinheiro para abrir o quarto 3.
+> Economizar dinheiro para construir o quarto 3.
 
 ---
 
@@ -333,65 +404,52 @@ Não existe Game Over.
 
 # 13. HOTEL
 
-O hotel utilizará estrutura fixa.
+**Revisão v0.3 (ver §0):** o hotel é uma construção física em grid
+(andar × coluna). O jogador constrói salas novas; paredes/arquitetura livre
+continuam fora de escopo.
 
-Nada de construção de paredes.
-
-Layout aproximado:
+Layout inicial:
 
 ```text
-┌─────────────────────────────────────────────┐
-│                CAT HOTEL                    │
-├──────────┬──────────┬──────────┬────────────┤
-│ ROOM 1   │ ROOM 2   │ ROOM 3   │ ROOM 4     │
-│          │          │          │            │
-├──────────┴──────────┼──────────┴────────────┤
-│ COMMON AREA         │ SERVICE AREA          │
-│                     │                       │
-└─────────────────────┴───────────────────────┘
+ANDAR 1   │ ROOM 1   │ ROOM 2   │ (livre p/ construir 3º e 4º quartos)
+├─────────┴──────────┴──────────┴────────────┤
+│ COMMON AREA (Lounge)  │ SERVICE AREA       │
+└───────────────────────┴────────────────────┘
 ```
 
 ---
 
 # 14. HOTEL INICIAL
 
-Disponível no primeiro dia:
+Disponível no primeiro dia (**revisão v0.3**):
 
 * Room 1;
 * Room 2;
-* Common Area;
+* Common Area (Lounge);
 * Service Area.
 
-Bloqueados:
-
-* Room 3;
-* Room 4.
+**Nada vem bloqueado.** Room 3 e Room 4 não existem no início — são
+construídos pelo jogador (§15 revisado).
 
 ---
 
-# 15. EXPANSÃO
+# 15. EXPANSÃO — REVISADA: CONSTRUIR substitui UNLOCK
 
-Não existe construção física livre.
+**Redação v0.1 (obsoleta):** "Não existe construção física livre. O jogador
+simplesmente desbloqueia espaços existentes."
 
-O jogador simplesmente desbloqueia espaços existentes.
-
-Exemplo:
-
-```text
-Room 3
-Cost: $450
-
-[UNLOCK]
-```
-
-Depois:
+**Revisão v0.3:** o jogador CONSTRÓI salas novas no grid. O quarto privativo
+segue a regra canônica por contagem:
 
 ```text
-Room 4
-Cost: $900
+3º quarto  → Reputação nível 2 · $450
+4º quarto  → Reputação nível 3 · $900
+5º quarto  → bloqueado durante o MVP
 ```
 
-Isso permite crescimento visível sem criar um sistema de construção complexo.
+A mesma regra (`privateRoomBuildRequirement`) alimenta simulação e UI.
+Crescimento visível com consequência real na simulação — cada sala construída
+aumenta capacidade, higiene a ser cuidada e opções de layout.
 
 ---
 
@@ -1417,23 +1475,29 @@ Uma única barra:
 
 ```text
 Level 1 = 0
-Level 2 = 100
-Level 3 = 250
+Level 2 = 80
+Level 3 = 180
 ```
 
 Level 3 conclui o MVP.
+
+**Revisão (auditoria de economia, 2026-09):** os valores originais 100/250
+faziam o Nível 2 chegar no dia ~10-11 e o Nível 3 NÃO chegar no arco de
+8-12 dias — todo o conteúdo gateado (Lavanderia, Zelador, quartos 3/4)
+nascia morto. 80/180 foram medidos nos probes headless
+(`tests/EconomyProbes.test.ts`).
 
 ---
 
 # 67. GANHO DE REPUTAÇÃO
 
-Exemplo inicial:
+Exemplo inicial (revisto na auditoria de economia):
 
 ```text
-★★★★★ +25
-★★★★  +15
-★★★   +8
-★★    +2
+★★★★★ +30
+★★★★  +18
+★★★   +12
+★★    +3
 ★      0
 ```
 
@@ -1443,25 +1507,26 @@ Isso reduz frustração durante validação.
 
 ---
 
-# 68. DESBLOQUEIOS
+# 68. DESBLOQUEIOS — REVISADOS (construção substitui unlock)
 
 ## Level 1
 
 * Room 1;
 * Room 2;
-* móveis básicos.
+* móveis básicos;
+* construir Lounge/Cozinha.
 
 ## Level 2
 
-* Room 3 disponível;
+* **3º quarto CONSTRUÍVEL** ($450 — regra canônica §0.1);
 * móveis melhores;
 * contratação de Caretaker.
 
 ## Level 3
 
+* **4º quarto CONSTRUÍVEL** ($900 — regra canônica §0.1);
 * conclusão do MVP;
-* Room 4;
-* teaser da futura expansão.
+* teaser da futura expansão (expansão vertical vira jogável APÓS o MVP — §0.5).
 
 ---
 
@@ -2477,7 +2542,7 @@ MVP está funcional quando o jogador consegue:
 10. receber avaliação;
 11. receber dinheiro;
 12. comprar melhoria;
-13. desbloquear novo quarto;
+13. construir novo quarto;
 14. aumentar reputação;
 15. repetir ciclo;
 16. chegar ao Level 3.

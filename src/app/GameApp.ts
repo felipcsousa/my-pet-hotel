@@ -21,7 +21,8 @@ import type { GameViewHandle, RoomInstanceId, SimulationListener } from "../type
 import { audio } from "../audio/AudioService";
 import { balance } from "../data/balance";
 import { LocalStorageSaveRepository, type SaveWriteStatus } from "../save/LocalStorageSaveRepository";
-import { parseSavePayload } from "../simulation/save/migrateSave";
+import { parseSavePayload } from "../simulation/save/parseSave";
+import { requestBonusSummary } from "../data/requests";
 import { el, toast, type TabId, type UiHooks } from "../ui/dom";
 import { reasonText, strings } from "../ui/strings";
 import { HUD } from "../ui/HUD";
@@ -40,6 +41,16 @@ const UI_TICK_MS = 125; // ~8×/s (HUD/painéis)
 /** Janela mínima entre persistências no tick de UI (debounce §16, 250–500ms). */
 const PERSIST_DEBOUNCE_MS = 300;
 
+/**
+ * GATE EXPLÍCITO das ferramentas de debug: só existem em build de
+ * desenvolvimento E com ?debug=1 na URL. O jogador normal nunca vê o botão
+ * de cheats no HUD, a tecla D nem o painel — as ferramentas continuam
+ * disponíveis para quem desenvolve: `npm run dev` + `?debug=1`.
+ */
+function debugToolsEnabled(): boolean {
+  return import.meta.env.DEV && new URLSearchParams(window.location.search).has("debug");
+}
+
 /** Estado do autosave exibido no DebugPanel (§17). */
 export type SaveStatus = "saved" | "storage-unavailable" | "quota-exceeded" | "validation-failure" | "idle";
 
@@ -55,7 +66,9 @@ export class GameApp {
   private buildPanel!: BuildPanel;
   private roomPanel!: RoomPanel;
   private hotelTab!: HotelTab;
-  private debugPanel!: DebugPanel;
+  /** Só existe sob o gate de debug (debugToolsEnabled); null no jogo normal. */
+  private debugPanel: DebugPanel | null = null;
+  private debugEnabled = false;
   private tutorial!: Tutorial;
   private endScreen!: EndScreen;
   private signals: TutorialSignals = { catPanelOpened: false, checkouts: 0 };
@@ -94,32 +107,27 @@ export class GameApp {
     this.stopped = false;
     this.ac = new AbortController();
 
-    // 1. Simulação: carrega save V2, migra V1 ou inicia novo jogo (GRD §99-101,
-    // §18). Parse falhou? O payload ORIGINAL fica intacto no storage (nada é
-    // sobrescrito até a primeira persistência bem-sucedida).
+    // 1. Simulação: carrega o save atual (v4) ou inicia novo jogo. Quebra
+    // controlada: saves de versões anteriores NÃO migram — parse falha, o
+    // payload original fica intacto no storage e o aviso aparece como toast.
     const loaded = this.repository.loadRaw();
     let sim: GameSimulation;
-    let migratedFromV1 = false;
-    const rawSource = loaded.raw ?? loaded.v2Raw ?? loaded.legacyRaw;
+    const rawSource = loaded.raw;
     if (rawSource !== null) {
       const parsed = parseSavePayload(rawSource);
       if ("save" in parsed) {
         sim = GameSimulation.fromSave(parsed.save);
-        migratedFromV1 = parsed.migratedFromV1;
       } else {
-        console.warn("[GameApp] save inválido:", parsed.error);
+        console.warn("[GameApp] save incompatível/corrompido:", parsed.error);
         this.saveStatus = "validation-failure";
         sim = GameSimulation.newGame();
-        toast(strings.save.corruptToast, "error");
+        toast(strings.save.incompatibleToast, "error");
       }
     } else {
       sim = GameSimulation.newGame();
     }
     this.sim = sim;
-    if (migratedFromV1) {
-      console.info("[GameApp] save v1 migrado para v2.");
-      this.persist(); // grava já no formato novo (original v1 permanece até cá)
-    }
+    this.debugEnabled = debugToolsEnabled();
 
     // 2. Hooks compartilhados com os painéis.
     this.hooks = {
@@ -129,7 +137,7 @@ export class GameApp {
         // uma animação de fechamento não pode derrubar o modal que abriu depois.
         if (this.activeTab === tab) this.setActiveTab(null);
       },
-      selectCat: catId => this.selectCat(catId),
+      selectCat: catId => this.selectCat(catId, { fromPlayer: true }),
       selectRoom: roomId => this.selectRoom(roomId),
       setBuildRoom: roomId => this.sendBuildRoom(roomId),
       openBuildFor: roomId => {
@@ -178,7 +186,7 @@ export class GameApp {
       throw new Error("index.html não possui o shell #game-shell esperado");
     }
 
-    this.hud = new HUD(sim, () => this.debugPanel?.toggle());
+    this.hud = new HUD(sim, this.debugEnabled ? () => this.debugPanel?.toggle() : null);
     this.hud.mount(hudRoot);
 
     // Camada flutuante sobre o canvas (CatPanel / RoomPanel / Debug).
@@ -198,21 +206,21 @@ export class GameApp {
     this.hotelTab = new HotelTab(sim, this.hooks);
     this.hotelTab.mount(this.modalLayer);
 
-    // Cartões flutuantes + debug + tutorial + tela final.
+    // Cartões flutuantes + tutorial + tela final. O DebugPanel só é montado
+    // sob o gate explícito (DEV + ?debug=1) — o jogador normal não tem cheats.
     this.catPanel = new CatPanel(sim, this.hooks);
     this.catPanel.mount(floating);
     this.roomPanel = new RoomPanel(sim, this.hooks);
     this.roomPanel.mount(floating);
 
-    const debugParams = new URLSearchParams(window.location.search);
-    const debugAuto =
-      import.meta.env.DEV || debugParams.has("debug") || debugParams.get("debug") === "1";
-    this.debugPanel = new DebugPanel(sim, {
-      autoShow: debugAuto,
-      getFps: () => this.fps,
-      getSaveStatus: () => this.getSaveStatus()
-    });
-    this.debugPanel.mount(floating);
+    if (this.debugEnabled) {
+      this.debugPanel = new DebugPanel(sim, {
+        autoShow: true,
+        getFps: () => this.fps,
+        getSaveStatus: () => this.getSaveStatus()
+      });
+      this.debugPanel.mount(floating);
+    }
 
     const hintLayer = el("div", "hint-layer");
     shell.appendChild(hintLayer);
@@ -255,13 +263,20 @@ export class GameApp {
     this.setActiveTab(tab);
   }
 
-  private selectCat(catId: string | null): void {
+  /**
+   * Seleção de gato. `fromPlayer` distingue TOQUE DO JOGADOR de seleção do
+   * sistema (check-in automático): só toque real marca o sinal do tutorial
+   * (Issue A — o tutorial não pode ensinar ação que o jogador não fez).
+   */
+  private selectCat(catId: string | null, options?: { fromPlayer?: boolean }): void {
     this.selectedCatId = catId;
     this.catPanel.setSelectedCatId(catId);
-    this.debugPanel.setSelectedCatId(catId);
+    this.debugPanel?.setSelectedCatId(catId);
     if (catId) {
       audio.playSfx("meow"); // o gato responde ao toque — sonografia de carinho
-      this.signals.catPanelOpened = true;
+      if (options?.fromPlayer) {
+        this.signals.catPanelOpened = true;
+      }
       this.roomPanel.setSelectedRoomId(null);
     }
     this.catPanel.refresh();
@@ -275,7 +290,7 @@ export class GameApp {
       if (this.activeTab !== null) this.setActiveTab(null);
       this.selectedCatId = null;
       this.catPanel.setSelectedCatId(null);
-      this.debugPanel.setSelectedCatId(null);
+      this.debugPanel?.setSelectedCatId(null);
     }
     this.roomPanel.refresh();
   }
@@ -300,8 +315,10 @@ export class GameApp {
       switch (event.type) {
         case "cat-checked-in": {
           audio.playSfx("checkin");
-          // Check-in confirmado: fecha o modal de Hóspedes para revelar o cartão
-          // do gato e o diorama (a UI reage ao comando, o foco volta ao hotel).
+          // Check-in confirmado: fecha o modal de Hóspedes para revelar o MUNDO
+          // (world-first: o jogador vê o gato chegar no dollhouse — o cartão
+          // dele abre com o TOQUE do jogador, que é o próximo passo do
+          // tutorial; abrir por aqui cobria o gato e ensinava nada).
           if (this.activeTab === "guests") this.setActiveTab(null);
           const cat = sim.getCat(event.catId);
           if (cat) {
@@ -314,7 +331,6 @@ export class GameApp {
               "success"
             );
           }
-          this.selectCat(event.catId);
           break;
         }
         case "cat-checked-out": {
@@ -324,7 +340,7 @@ export class GameApp {
             strings.guests.checkoutToast(
               event.result.catName,
               "★".repeat(event.result.stars),
-              `$${event.result.revenue}`
+              `+$${event.result.revenue} · +${event.result.reputationGain} rep`
             ),
             "success"
           );
@@ -340,12 +356,6 @@ export class GameApp {
         case "money-changed":
         case "reputation-changed": {
           break; // painéis/HUD leem o estado no tick de UI
-        }
-        case "room-unlocked": {
-          audio.playSfx("purchase");
-          toast(strings.room.unlockToast(sim.roomName(event.roomId)), "success");
-          this.persist();
-          break;
         }
         case "furniture-placed": {
           this.persist();
@@ -389,13 +399,19 @@ export class GameApp {
         case "request-fulfilled": {
           this.telemetry.requestsFulfilled += 1;
           const cat = sim.getCat(event.catId);
-          const bonus = event.templateId === "fresh-bedding" ? "$45" : event.templateId === "room-service" ? "$30" : "$35";
+          // Bônus vem do TEMPLATE canônico — nunca de tabela duplicada na UI.
+          const bonus = requestBonusSummary(event.templateId);
           toast(strings.v03.requestAttendingToast(cat?.name ?? "", bonus), "success");
           this.persist();
           break;
         }
         case "room-built": {
           this.telemetry.roomsBuilt += 1;
+          // Construção merece resposta IMEDIATA e compacta (build world-first:
+          // sem popup grande — toast curto + sfx, o jogador já está olhando o
+          // prédio onde a sala acabou de nascer).
+          audio.playSfx("purchase");
+          toast(strings.v03.roomBuiltToast(sim.roomName(event.roomId)), "success");
           this.persist();
           break;
         }
@@ -457,7 +473,7 @@ export class GameApp {
     if (this.buildPanel.isVisible()) this.buildPanel.refresh();
     if (this.hotelTab.isVisible()) this.hotelTab.refresh();
     this.tutorial.refresh(); // barato: só troca texto quando a dica muda
-    if (this.debugPanel.isVisible()) this.debugPanel.refresh();
+    if (this.debugPanel?.isVisible()) this.debugPanel.refresh();
   }
 
   // ===========================================================================
@@ -490,7 +506,7 @@ export class GameApp {
         if (editable) return;
 
         if (e.code === "KeyD") {
-          this.debugPanel.toggle();
+          if (this.debugEnabled) this.debugPanel?.toggle();
         } else if (e.code === "Space") {
           e.preventDefault();
           const sim = this.sim;
@@ -503,7 +519,10 @@ export class GameApp {
           }
           this.hud.refresh();
         } else if (e.code === "Escape") {
-          // Esc fecha o modal ativo primeiro; sem modal, limpa a seleção.
+          // Esc primeiro CANCELA o modo placement (ghost no mundo) — sair do
+          // modo é tão importante quanto entrar (auditoria UX, build flow).
+          this.view?.setPlacementMode(null);
+          // Depois fecha o modal ativo; sem modal, limpa a seleção.
           if (this.activeTab !== null) {
             this.setActiveTab(null);
             return;
@@ -569,13 +588,13 @@ export class GameApp {
       const sim = this.sim as GameSimulation;
       this.view = createGame(gameContainer, {
         simulation: sim,
-        onCatSelected: catId => this.selectCat(catId),
+        onCatSelected: catId => this.selectCat(catId, { fromPlayer: true }),
         onRoomSelected: roomId => this.selectRoom(roomId),
         onSlotClicked: (roomId, slotId) => {
           this.setActiveTab("build");
           this.buildPanel.selectSlot(roomId, slotId);
         },
-        // v0.3 §10: confirmou o ghost → constrói (o Result vira toast via evento
+        // : confirmou o ghost → constrói (o Result vira toast via evento
         // room-built ou reason; falhas de validação já foram filtradas no ghost).
         onBuildPlaced: (typeId, floor, column) => {
           if (!this.sim) return;
@@ -584,6 +603,7 @@ export class GameApp {
             toast(reasonText(result.reason), "error");
           }
         },
+        onToast: (message, kind) => toast(message, kind),
         onSceneReady: () => {
           // Cena pronta: reaplica o modo build caso a aba Construir já esteja aberta.
           if (this.activeTab === "build") {

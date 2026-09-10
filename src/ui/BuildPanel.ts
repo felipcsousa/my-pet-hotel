@@ -13,7 +13,7 @@ import type {
   RoomInstanceId
 } from "../types/game";
 import { furnitureList, getFurnitureDefinition } from "../data/furniture";
-import { getRoomType, instanceUnlockRequirement, isProductionRoom } from "../data/roomTypes";
+import { getRoomType, isProductionRoom, roomBuildQuote } from "../data/roomTypes";
 import { balance } from "../data/balance";
 import { audio } from "../audio/AudioService";
 import {
@@ -28,7 +28,7 @@ import {
 } from "./dom";
 import type { RoomTypeId } from "../types/game";
 import { icons } from "./icons";
-import { money, strings } from "./strings";
+import { money, reasonText, strings } from "./strings";
 import { Modal } from "./Modal";
 
 export class BuildPanel {
@@ -225,42 +225,54 @@ export class BuildPanel {
     const rep = this.sim.reputationLevel();
     const wallet = Math.round(this.sim.money);
     const floors = this.sim.hotelLayout.floorsUnlocked;
+    const privateRooms = this.sim.privateRoomCount();
     const levels = this.sim.rooms
       .filter(r => isProductionRoom(getRoomType(r.typeId)))
       .map(r => `${r.id}:${r.level}`)
       .join("|");
-    if (!this.expandKey.changed(signature(wallet, rep, floors, levels))) return;
+    if (
+      !this.expandKey.changed(
+        signature(wallet, rep, floors, levels, privateRooms, this.sim.mvpCompleted)
+      )
+    ) {
+      return;
+    }
 
     clearChildren(this.expandSection);
 
-    // a) Construir sala (ghost no mundo — §49)
+    // a) Construir sala (ghost no mundo). Quartos privativos consultam a
+    // MESMA regra canônica da simulação — os requisitos não são replicados
+    // aqui, apenas exibidos.
     this.expandSection.appendChild(el("h3", "card-section-title", strings.v03.expandBuild));
     this.expandSection.appendChild(el("p", "panel-hint", strings.v03.expandBuildHint));
     const typeList = el("div", "room-choice-grid");
     for (const typeId of ["private-room", "lounge", "kitchen", "laundry"] as RoomTypeId[]) {
       const type = getRoomType(typeId);
       const card = el("article", "expand-type-card");
-      const requirement = instanceUnlockRequirement(type, {
-        ...type,
-        id: typeId,
-        unlocked: false,
-        placement: { floor: 1, column: 0 },
-        level: 1,
-        hygiene: 100,
-        occupantCatId: null,
-        furniture: [],
-        production: []
-      } as never);
-      const repOk = rep >= (requirement?.reputationLevel ?? 1);
-      void 0;
       card.appendChild(el("h4", "expand-type-name", type.name));
       card.appendChild(
         el("span", "expand-type-sub", isProductionRoom(type) ? strings.v03.productiveNote : `${type.footprint.width / 190} células`)
       );
-      const buildBtn = button(strings.v03.build(money(type.buildCost)), "btn btn-primary btn-small");
-      buildBtn.disabled = !repOk || wallet < type.buildCost;
-      if (!repOk) {
-        card.appendChild(el("p", "unlock-requirement", strings.v03.requiresRep(requirement?.reputationLevel ?? 1)));
+
+      const isPrivate = type.kind === "private";
+      // Mesma regra canônica da simulação (roomBuildQuote) — aqui ela só
+      // vira exibição: preço, requisito de reputação e motivo de bloqueio.
+      const quote = roomBuildQuote(type, privateRooms);
+      const cost = quote.buildable ? quote.cost : 0;
+      const requiredRep = quote.buildable ? quote.requiredReputationLevel : 1;
+      const repOk = rep >= requiredRep;
+
+      const buildBtn = button(strings.v03.build(money(cost)), "btn btn-primary btn-small");
+      buildBtn.disabled = !quote.buildable || !repOk || wallet < cost;
+      if (!quote.buildable) {
+        card.appendChild(el("p", "unlock-requirement", reasonText(quote.reason)));
+      } else if (!repOk) {
+        card.appendChild(el("p", "unlock-requirement", strings.v03.requiresRep(requiredRep)));
+      }
+      if (isPrivate && quote.buildable) {
+        card.appendChild(
+          el("p", "expand-type-sub", strings.v03.privateRoomNumber(privateRooms + 1))
+        );
       }
       buildBtn.addEventListener("click", () => {
         audio.playSfx("ui-click");
@@ -272,9 +284,12 @@ export class BuildPanel {
     }
     this.expandSection.appendChild(typeList);
 
-    // b) Ampliar hotel (§12)
+    // b) Ampliar hotel — PÓS-MVP: a expansão vertical fica FORA do arco
+    // 2→4 quartos; só é oferecida depois da conclusão do MVP.
     this.expandSection.appendChild(el("h3", "card-section-title", strings.v03.expandFloorTitle));
-    if (floors >= balance.construction.maxFloors) {
+    if (!this.sim.mvpCompleted) {
+      this.expandSection.appendChild(el("p", "panel-hint", strings.v03.expandFloorPostMvp));
+    } else if (floors >= balance.construction.maxFloors) {
       this.expandSection.appendChild(el("p", "panel-hint", strings.v03.expandFloorMax));
     } else {
       const cost = balance.construction.floorCost[floors as 2 | 3];

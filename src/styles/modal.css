@@ -458,6 +458,42 @@
 
 .room-choice {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* Fit oferta ↔ quarto: qualitativo, coerente com a paleta storybook. */
+.room-choice-name {
+  font-weight: 700;
+}
+
+.room-choice-fit {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.fit-great {
+  background: rgba(127, 166, 106, 0.28);
+  color: #2f4a26;
+}
+
+.fit-good {
+  background: rgba(127, 166, 106, 0.16);
+  color: #46603a;
+}
+
+.fit-ok {
+  background: rgba(224, 180, 92, 0.22);
+  color: #7a5a1e;
+}
+
+.fit-poor {
+  background: rgba(192, 107, 69, 0.2);
+  color: #8a3f22;
 }
 
 /* checkouts */

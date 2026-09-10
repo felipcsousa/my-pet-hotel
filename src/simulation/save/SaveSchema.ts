@@ -1,7 +1,13 @@
-// SaveSchemaV3 — DTO do save v0.3 (produção + inventário + reservas futuras).
-// Acrescenta à base V2: `production` por sala, `request` em gatos/ofertas,
-// `inventory` e `futureReservations`. Validação na FRONTIEIRA (nunca 200 linhas
-// adentro); cópias profundas para toSave/fromSave nunca compartilharem refs.
+// SaveSchema — DTO do save (VERSÃO 4). Validação na FRONTIEIRA (nunca 200
+// linhas adentro); cópias profundas para toSave/fromSave nunca compartilharem
+// refs.
+//
+// QUEBRA CONTROLADA DE SAVE (decisão registrada 2026-09, onda de arquitetura):
+// o hotel deixou de ter quartos bloqueados pré-colocados (o verbo é CONSTRUIR)
+// e a progressão de quartos virou regra por contagem. Saves ≤ v3 carregam
+// placeholders bloqueados e o verbo unlock que NÃO existem mais — em vez de
+// mais uma camada de migração pré-release, saves antigos são DESCARTADOS
+// (parseSave.ts: novo jogo; payload original fica intacto no storage).
 
 import type {
   CatRequest,
@@ -21,14 +27,12 @@ import { recipes } from "../../data/production";
 import { requestTemplates } from "../../data/requests";
 import { balance } from "../../data/balance";
 import { hotelGeometry } from "../../world/hotelGeometry";
-import type { SaveGameV1 } from "./SaveSchemaV1";
-import { maxIdSuffix } from "./SaveSchemaV1";
 
 // =============================================================================
 // DTO
 // =============================================================================
 
-export interface SaveGameV3Statistics {
+export interface SaveGameStatistics {
   completedStays: number;
   receivedGuests: number;
   ratingSum: number;
@@ -38,8 +42,8 @@ export interface SaveGameV3Statistics {
   mvpCompleted: boolean;
 }
 
-export interface SaveGameV3 {
-  version: 3;
+export interface SaveGame {
+  version: 4;
   savedAt: number;
   clock: { day: number; normalizedDayTime: number };
   money: number;
@@ -52,10 +56,10 @@ export interface SaveGameV3 {
   cats: CatState[];
   guestQueue: GuestOffer[];
   caretaker: CaretakerState;
-  statistics: SaveGameV3Statistics;
-  /** v0.3 §32: recursos prontos (meal/linen). */
+  statistics: SaveGameStatistics;
+  /** Recursos prontos (meal/linen). */
   inventory: Record<ResourceId, number>;
-  /** v0.3 §38-39: hóspedes futuros. */
+  /** Hóspedes futuros. */
   futureReservations: FutureReservation[];
 }
 
@@ -74,7 +78,6 @@ export function copyProductionJob(job: ProductionJob): ProductionJob {
 export function copyRoomInstanceState(room: RoomInstanceState): RoomInstanceState {
   return {
     ...room,
-    unlock: room.unlock ? { ...room.unlock } : undefined,
     placement: { ...room.placement },
     furniture: room.furniture.map(f => ({ ...f })),
     production: room.production.map(copyProductionJob)
@@ -142,8 +145,8 @@ function isValidRequest(value: unknown): value is CatRequest {
   );
 }
 
-/** Valida o shape mínimo do save V3 na fronteira do load. Lança em dados inválidos. */
-export function validateSaveV3(save: unknown): SaveGameV3 {
+/** Valida o shape mínimo do save na fronteira do load. Lança em dados inválidos. */
+export function validateSave(save: unknown): SaveGame {
   const fail = (why: string): never => {
     throw new Error(`Save inválido: ${why}`);
   };
@@ -152,7 +155,7 @@ export function validateSaveV3(save: unknown): SaveGameV3 {
 
   if (typeof save !== "object" || save === null) fail("não é um objeto");
   const s = save as Record<string, unknown>;
-  if (s.version !== 3) fail("versão desconhecida");
+  if (s.version !== 4) fail("versão desconhecida");
   if (!isFiniteNumber(s.savedAt)) fail("savedAt");
   const clock = s.clock as Record<string, unknown> | undefined;
   if (!clock || !isFiniteNumber(clock.day) || !isFiniteNumber(clock.normalizedDayTime)) {
@@ -188,7 +191,7 @@ export function validateSaveV3(save: unknown): SaveGameV3 {
         return fail("furniture.definitionId");
       }
     }
-    // v0.3: fila de produção
+    // fila de produção
     if (!Array.isArray(room?.production)) fail("room.production");
     for (const rawJob of room.production as unknown[]) {
       const job = rawJob as Record<string, unknown>;
@@ -268,7 +271,7 @@ export function validateSaveV3(save: unknown): SaveGameV3 {
     return fail("statistics.furnitureUsage");
   }
 
-  // v0.3: inventário + reservas futuras
+  // inventário + reservas futuras
   const inventory = s.inventory as Record<string, unknown> | undefined;
   if (!inventory) return fail("inventory");
   for (const resource of RESOURCE_IDS) {
@@ -289,14 +292,14 @@ export function validateSaveV3(save: unknown): SaveGameV3 {
     }
   }
 
-  return s as unknown as SaveGameV3;
+  return s as unknown as SaveGame;
 }
 
 // =============================================================================
 // Invariantes (§15 + v0.3) — referências cruzadas e faixas de valores
 // =============================================================================
 
-export function validateInvariantsV3(save: SaveGameV3): string[] {
+export function validateInvariants(save: SaveGame): string[] {
   const problems: string[] = [];
   const fail = (why: string): void => {
     problems.push(why);
@@ -348,7 +351,7 @@ export function validateInvariantsV3(save: SaveGameV3): string[] {
       }
       slots.add(furniture.slotId);
     }
-    // v0.3: fila de produção
+    // fila de produção
     for (const job of room.production) {
       if (!(job.recipeId in recipes)) fail(`receita desconhecida: ${job.recipeId}`);
       if (
@@ -407,7 +410,7 @@ export function validateInvariantsV3(save: SaveGameV3): string[] {
     }
   }
 
-  // v0.3: inventário dentro do cap; reservas com referências válidas
+  // inventário dentro do cap; reservas com referências válidas
   for (const resource of RESOURCE_IDS) {
     const value = save.inventory[resource];
     if (
@@ -431,8 +434,8 @@ export function validateInvariantsV3(save: SaveGameV3): string[] {
   return problems;
 }
 
-/** Semeia o contador de ids (P0-2) a partir de TODOS os ids do save V3. */
-export function maxIdSuffixOfSave(save: SaveGameV3): number {
+/** Semeia o contador de ids (P0-2) a partir de TODOS os ids do save. */
+export function maxIdSuffixOfSave(save: SaveGame): number {
   const ids: string[] = [];
   for (const room of save.hotelLayout.rooms) {
     ids.push(room.id);
@@ -447,6 +450,18 @@ export function maxIdSuffixOfSave(save: SaveGameV3): number {
 
 const hotelGeometryCellWidth = hotelGeometry.cellWidth;
 
-// tipos reexportados para o GameApp/migrate consumirem o contrato direto
-export type { SaveGameV1 };
+/**
+ * Maior sufixo numérico usado em ids salvos (cat-N, furn-N, offer-N, inst-N).
+ * fromSave semeia idSeq com este valor — sem isso, ids pós-load colidem
+ * com os existentes (reservas trocadas, checkout removendo o gato errado).
+ */
+function maxIdSuffix(ids: readonly string[]): number {
+  let max = 0;
+  for (const id of ids) {
+    const match = /-(\d+)$/.exec(id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return max;
+}
+
 export type { RequestTemplateId };

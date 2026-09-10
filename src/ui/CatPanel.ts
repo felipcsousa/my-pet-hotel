@@ -194,7 +194,7 @@ export class CatPanel {
     this.roomEl = el("div", "cat-room");
     this.body.appendChild(this.roomEl);
 
-    // v0.3 §36: pedido opcional do hóspede (bônus, nunca exigência).
+    // : pedido opcional do hóspede (bônus, nunca exigência).
     this.requestRowEl = el("div", "cat-request-row");
     this.requestRowEl.appendChild(el("span", "need-label", strings.v03.requestLabel));
     this.requestValueEl = el("span", "request-value");
@@ -248,7 +248,7 @@ export class CatPanel {
       : "";
   }
 
-  /** v0.3 §36: estado do pedido (aguardando/atendido + botão Atender). */
+  /** : estado do pedido (aguardando/atendido + botão Atender). */
   private refreshRequest(cat: CatState): void {
     if (!cat.request) {
       this.requestRowEl.hidden = true;

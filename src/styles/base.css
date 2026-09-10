@@ -142,6 +142,11 @@ body {
   grid-area: nav;
   display: flex;
   justify-content: center;
+  /* Auditoria UX (fricção): a navegação fica ACIMA do backdrop dos modais —
+     trocar de aba direto (Hóspedes → Construir) funciona sem fechar antes.
+     O modal em si fica no .modal-layer (z 40); a faixa do nav é estreita. */
+  position: relative;
+  z-index: 45;
   /* §22: a navegação senta ACIMA do indicador home do iPhone. O 12px era o
      padding-bottom antigo do #game-shell — no desktop o resultado é o mesmo. */
   padding-bottom: 12px;

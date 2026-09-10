@@ -1,13 +1,14 @@
 // RoomPanel — cartão flutuante da sala selecionada (GRD §80): nome, tipo,
 // ocupante, Conforto/Diversão/Calma (calculados dos móveis), Higiene em
-// bolinhas e ações (Editar sala, Limpar, Reabastecer tigela, Desbloquear).
+// bolinhas e ações (Editar sala, Limpar, Reabastecer tigela).
 // HotelTab — modal Hotel (GRD §77): cartões de sala com status + zelador.
 
 import type { GameSimulation } from "../simulation/GameSimulation";
 import type { RoomInstanceId, RoomInstanceState } from "../types/game";
 import { getFurnitureDefinition } from "../data/furniture";
-import { getRoomType, instanceUnlockRequirement, isProductionRoom } from "../data/roomTypes";
+import { getRoomType, isProductionRoom } from "../data/roomTypes";
 import { getRecipe } from "../data/production";
+import { getRequestTemplate } from "../data/requests";
 import { balance } from "../data/balance";
 import { computeRoomAttributes } from "../simulation/Room";
 import { audio } from "../audio/AudioService";
@@ -142,11 +143,13 @@ export class RoomPanel {
     );
 
     if (!room.unlocked) {
-      this.body.appendChild(this.buildUnlockBox(room));
+      // Estado defensivo: nenhuma sala nasce bloqueada nesta build (o verbo é
+      // CONSTRUIR). Só apareceria com um save feito à mão.
+      this.body.appendChild(el("p", "unlock-requirement", strings.hotel.lockedBadge));
       return;
     }
 
-    // v0.3: salas produtivas têm fila de produção em vez de mobília (§22-23).
+    // v0.3: salas produtivas têm fila de produção em vez de mobília.
     if (isProductionRoom(type)) {
       this.productionBox = el("div", "production-box");
       this.body.appendChild(this.productionBox);
@@ -240,7 +243,7 @@ export class RoomPanel {
     this.body.appendChild(actions);
   }
 
-  /** v0.3: fila de produção + iniciar/coletar (§29-30). */
+  /** v0.3: fila de produção + iniciar/coletar. */
   private refreshProduction(room: RoomInstanceState): void {
     if (!this.productionBox) return;
     clearChildren(this.productionBox);
@@ -250,6 +253,27 @@ export class RoomPanel {
     this.productionBox.appendChild(
       el("p", "panel-hint", strings.v03.productionSlots(room.production.length, slots))
     );
+
+    // QUEM PRECISA (cadeia demanda → preparação): a primeira reserva futura
+    // com pedido desse recurso dá CONTEXTO ao botão de produzir — "por que eu
+    // produziria isso?" tem resposta na própria tela, sem quest arrow.
+    const output = room.typeId === "kitchen" ? "meal" : room.typeId === "laundry" ? "linen" : null;
+    if (output) {
+      const demandSource = this.sim.futureReservations.find(reservation => {
+        if (!reservation.request || reservation.request.fulfilled) return false;
+        return getRequestTemplate(reservation.request.templateId).resource === output;
+      });
+      if (demandSource) {
+        const template = getRequestTemplate(demandSource.request!.templateId);
+        this.productionBox.appendChild(
+          el(
+            "p",
+            "panel-hint production-demand",
+            `✦ ${demandSource.seed.name} (chega: dia ${demandSource.etaDay}) pede ${template.label}`
+          )
+        );
+      }
+    }
 
     const ready = room.production.filter(j => j.progressGameSeconds >= j.durationGameSeconds);
     if (room.production.length === 0) {
@@ -296,29 +320,6 @@ export class RoomPanel {
       );
       this.productionBox.appendChild(collectBtn);
     }
-  }
-
-  private buildUnlockBox(room: RoomInstanceState): HTMLElement {
-    const type = getRoomType(room.typeId);
-    const requirement = instanceUnlockRequirement(type, room);
-    const requiredLevel = requirement?.reputationLevel ?? 1;
-    const cost = requirement?.cost ?? 0;
-    const box = el("div", "unlock-box");
-
-    const levelOk = this.sim.reputationLevel() >= requiredLevel;
-    if (!levelOk) {
-      box.appendChild(el("p", "unlock-requirement", strings.room.unlockRequires(requiredLevel)));
-    }
-    const unlockBtn = button(strings.room.unlock(money(cost)), "btn btn-primary");
-    unlockBtn.disabled = !levelOk;
-    unlockBtn.addEventListener("click", () => {
-      // toast + save acontecem via evento room-unlocked no GameApp.
-      handleResult(this.sim.unlockRoom(room.id), {
-        onSuccess: () => audio.playSfx("purchase")
-      });
-    });
-    box.appendChild(unlockBtn);
-    return box;
   }
 
   private refill(roomId: RoomInstanceId, instanceId: string): void {
@@ -432,10 +433,10 @@ export class HotelTab {
       // Selo de status à direita (o status textual detalhado fica no meio).
       const badge = el("span", "badge");
       if (!room.unlocked) {
-        const requirement = instanceUnlockRequirement(type, room);
+        // Defensivo (ver RoomPanel): salas não nascem bloqueadas nesta build.
         card.classList.add("locked");
         badge.classList.add("badge-locked");
-        badge.textContent = strings.room.unlock(money(requirement?.cost ?? 0));
+        badge.textContent = strings.hotel.lockedBadge;
       } else if (room.occupantCatId) {
         badge.classList.add("badge-occupied");
         badge.textContent = strings.common.occupiedBy(this.sim.catName(room.occupantCatId));

@@ -26,7 +26,7 @@ export interface UiHooks {
   setBuildRoom(roomId: RoomInstanceId | null): void;
   /** Abre a aba Construir já com a sala selecionada (fluxo "Editar sala"). */
   openBuildFor(roomId: RoomInstanceId): void;
-  /** v0.3 §49: entra/sai do modo de posicionamento no mundo (ghost). */
+  /** : entra/sai do modo de posicionamento no mundo (ghost). */
   startPlacement(typeId: RoomTypeId | null): void;
   toast(message: string, kind?: ToastKind): void;
 }
