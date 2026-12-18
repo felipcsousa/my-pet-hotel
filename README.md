@@ -4,6 +4,12 @@ Jogo de gestão casual para navegador: comande um pequeno hotel para gatos com p
 
 **Stack:** TypeScript, Phaser 3, Vite, HTML/CSS, Vitest. **Plataforma:** browser (desktop e mobile, landscape).
 
+## Galeria
+
+![Hotel em execução](docs/screenshots/game.png)
+
+![Painel de hóspedes com ofertas](docs/screenshots/guests.png)
+
 ## O jogo
 
 - **Construção em grid:** o hotel é uma construção física em andares e colunas; o jogador constrói quartos privativos, lounge, cozinha e lavanderia em vez de desbloquear espaços prontos.
@@ -28,6 +34,29 @@ Phaser Views ───┘
 - `src/game/` contém a cena Phaser, views e reconciliação incremental (`viewSync.ts`).
 - `src/ui/` usa dirty-keys para atualizar painéis só quando os valores mudam, sem framework de estado.
 - `src/data/` guarda conteúdo e balanceamento data-driven (`balance.ts`, `cats.ts`, `roomTypes.ts`).
+
+## Exemplos
+
+A simulação é executada sem Phaser e com RNG injetado (determinístico nos testes):
+
+```ts
+import { GameSimulation } from "./src/simulation/GameSimulation"
+
+const rng = () => 0.5
+const sim = GameSimulation.newGame(rng)
+
+sim.money                // 500
+sim.privateRoomCount()   // 2 quartos privativos iniciais
+sim.guestQueue.length    // 2 ofertas esperando
+```
+
+Comandos úteis:
+
+```bash
+npm run dev   # jogo no navegador
+npm test      # suíte Vitest completa
+npm run art   # regenera assets com o pipeline local (opcional)
+```
 
 ## Rodando localmente
 
